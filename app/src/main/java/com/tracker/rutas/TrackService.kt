@@ -25,6 +25,7 @@ class TrackService : Service(), LocationListener {
         var distanceKm = 0.0
         var currentSpeedKmh = 0.0
         var maxSpeedKmh = 0.0
+        var currentGeoPoint: GeoPoint? = null
         val routePoints = mutableListOf<GeoPoint>()
         var onUpdate: (() -> Unit)? = null
 
@@ -68,7 +69,11 @@ class TrackService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(loc: Location) {
-        if (loc.accuracy > 30f) return
+        currentGeoPoint = GeoPoint(loc.latitude, loc.longitude)
+        if (loc.accuracy > 35f) {
+            onUpdate?.invoke()
+            return
+        }
 
         val speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6) else 0.0
         currentSpeedKmh = if (speedKmh < 1.5) 0.0 else speedKmh
@@ -93,7 +98,7 @@ class TrackService : Service(), LocationListener {
         notifManager.notify(
             1,
             buildNotification(
-                "Grabando trayecto (${String.format("%.0f", currentSpeedKmh)} km/h)",
+                "Grabando (${String.format("%.0f", currentSpeedKmh)} km/h)",
                 "${String.format("%.2f", distanceKm)} km | Punta: ${String.format("%.0f", maxSpeedKmh)} km/h"
             )
         )
