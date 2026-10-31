@@ -155,7 +155,7 @@ class TrackService : Service(), LocationListener {
         }
 
         val rawSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6) else 0.0
-        currentSpeedKmh = if (rawSpeedKmh < 1.8) 0.0 else rawSpeedKmh
+        currentSpeedKmh = if (rawSpeedKsmh < 1.8) 0.0 else rawSpeedKmh
 
         if (!isPaused) {
             if (currentSpeedKmh > maxSpeedKmh) {
