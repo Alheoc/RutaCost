@@ -472,7 +472,7 @@ class MainActivity : AppCompatActivity() {
                 val trips = getTripsArray()
                 for (i in 0 until trips.length()) {
                     val tr = trips.getJSONObject(i)
-                    if (tr.optLong("carId", -1L) == carId) tr.put("carName", "$newBrand$newModel")
+                    if (tr.optLong("carId", -1L) == carId) tr.put("carName", "$newBrand $newModel")
                 }
                 getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", trips.toString()).apply()
                 refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderGarageSection()
@@ -541,7 +541,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { selectedGarageCarId = cId; setActiveCarId(cId); renderGarageSection() }
             }
             val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            head.addView(label("📁 $brand $model${if (isSel) "(Abierto)" else ""}", 16f, if (isSel) "#00E676" else "#FFFFFF", true).apply {
+            head.addView(label("📁 $brand $model ${if (isSel) "(Abierto)" else ""}", 16f, if (isSel) "#00E676" else "#FFFFFF", true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             head.addView(Button(this).apply {
@@ -552,7 +552,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { showEditCarDialog(i, c) }
             })
             folderCard.addView(head)
-            folderCard.addView(label("Consumo base: ${String.format("\%.1f", estCons)} L/100km \vert{} $carTripsCount rutas | Total: ${String.format("\%.1f", carKm)} km (${String.format("%.2f", carCost)} €)", 13f, "#BBBBBB").apply { setPadding(0, 8, 0, 0) })
+            folderCard.addView(label("Consumo base: ${String.format("%.1f", estCons)} L/100km | $carTripsCount rutas | Total: ${String.format("%.1f", carKm)} km (${String.format("%.2f", carCost)} €)", 13f, "#BBBBBB").apply { setPadding(0, 8, 0, 0) })
             viewGarageContainer.addView(folderCard)
         }
 
@@ -610,10 +610,10 @@ class MainActivity : AppCompatActivity() {
         }
         val unlocked = mutableSetOf<String>()
         for ((target, title, isCum) in kmTrophiesList) {
-            if ((if (isCum) totalCumKm else maxSingleKm) >= target) unlocked.add("${String.format("\%.0f", target)} km — $title")
+            if ((if (isCum) totalCumKm else maxSingleKm) >= target) unlocked.add("${String.format("%.0f", target)} km — $title")
         }
         for ((target, title) in speedTrophiesList) {
-            if (maxSpd >= target) unlocked.add("${String.format("\%.0f", target)} km/h — $title")
+            if (maxSpd >= target) unlocked.add("${String.format("%.0f", target)} km/h — $title")
         }
         return unlocked
     }
@@ -658,7 +658,7 @@ class MainActivity : AppCompatActivity() {
                 recCard.addView(label("#${idx + 1}", 18f, "#FFD54F", true).apply { setPadding(0, 0, 24, 0) })
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
                 col.addView(label("${trip.optString("carName", "Coche")} — ${String.format("%.0f", trip.optDouble("maxSpeedKmh", 0.0))} km/h", 15f, "#FFFFFF", true))
-                col.addView(label("${trip.optString("date")} \vert{} ${String.format("%.2f", trip.optDouble("distanceKm", 0.0))} km  [Ver mapa y tramo ->]", 12f, "#29B6F6"))
+                col.addView(label("${trip.optString("date")} | ${String.format("%.2f", trip.optDouble("distanceKm", 0.0))} km  [Ver mapa y tramo ->]", 12f, "#29B6F6"))
                 recCard.addView(col)
                 viewAchievementsContainer.addView(recCard)
             }
@@ -712,4 +712,500 @@ class MainActivity : AppCompatActivity() {
         }
 
         container.addView(label("🛣️ TROFEOS DE DISTANCIA (10-1000 km por trayecto | 10k-100k acumulados)", 14f, "#00E676", true).apply { setPadding(0, 8, 0, 12) })
-        for ((target
+        for ((target, title, isCum) in kmTrophiesList) {
+            val cur = if (isCum) totalCumKm else maxSingleKm
+            val mode = if (isCum) "Acumulado" else "En un trayecto"
+            container.addView(createTrophyCard("${String.format("%.0f", target)} km — $title", "${String.format("%.1f", cur)} / ${String.format("%.0f", target)} km ($mode)", cur >= target))
+        }
+
+        container.addView(label("⚡ TROFEOS DE VELOCIDAD PUNTA (Por coche)", 14f, "#29B6F6", true).apply { setPadding(0, 24, 0, 12) })
+        for ((target, title) in speedTrophiesList) {
+            container.addView(createTrophyCard("${String.format("%.0f", target)} km/h — $title", "Punta: ${String.format("%.0f", maxCarSpd)} / ${String.format("%.0f", target)} km/h", maxCarSpd >= target))
+        }
+    }
+
+    private fun createTrophyCard(titleText: String, subText: String, unlocked: Boolean): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor(if (unlocked) "#1B2E22" else "#1A1A1A"))
+            setPadding(22, 16, 22, 16)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+        }
+        card.addView(label(if (unlocked) "🏆" else "🔒", 22f, "#FFFFFF").apply { setPadding(0, 0, 20, 0) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        col.addView(label(titleText, 14f, if (unlocked) "#FFD54F" else "#888888", true))
+        col.addView(label(if (unlocked) "¡DESBLOQUEADO! ($subText)" else subText, 12f, if (unlocked) "#00E676" else "#666666"))
+        card.addView(col)
+        return card
+    }
+
+    private fun renderProfileSection() {
+        viewProfileContainer.removeAllViews()
+        val cars = getCarsArray()
+        val allTrips = getTripsArray()
+
+        var totalKm = 0.0; var maxSpdUser = 0.0; var maxSpdCar = "-"; var totalCost = 0.0; var totalLiters = 0.0
+        for (i in 0 until allTrips.length()) {
+            val tr = allTrips.getJSONObject(i)
+            val d = tr.optDouble("distanceKm", 0.0)
+            val s = tr.optDouble("maxSpeedKmh", 0.0)
+            val l = (d / 100.0) * tr.optDouble("consumption", 0.0)
+            totalKm += d; totalLiters += l; totalCost += l * tr.optDouble("fuelPrice", 0.0)
+            if (s > maxSpdUser) { maxSpdUser = s; maxSpdCar = tr.optString("carName", "Coche") }
+        }
+
+        viewProfileContainer.addView(label("👤 RESUMEN DE CONDUCTOR", 16f, "#FFFFFF", true).apply { setPadding(0, 4, 0, 14) })
+        val rowA = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        createMetricCard(rowA, "KM TOTALES APP", "${String.format("%.2f", totalKm)} km", "#29B6F6")
+        createMetricCard(rowA, "RÉCORD PERSONAL", "${String.format("%.0f", maxSpdUser)} km/h ($maxSpdCar)", "#FF5252")
+        viewProfileContainer.addView(rowA)
+
+        val rowB = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        createMetricCard(rowB, "COCHES EN GARAJE", "${cars.length()} vehículos", "#FFFFFF")
+        createMetricCard(rowB, "GASTO HISTÓRICO TOTAL", "${String.format("%.2f", totalCost)} € (${String.format("%.1f", totalLiters)} L)", "#00E676")
+        viewProfileContainer.addView(rowB)
+
+        val monthCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 24, 24, 24)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 24; bottomMargin = 20 }
+        }
+        monthCard.addView(label("📅 CONTROL DE GASTO MENSUAL (Año -> Mes)", 14f, "#FFD54F", true).apply { setPadding(0, 0, 0, 12) })
+
+        val filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val yearSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 12 } }
+        val monthSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        filterRow.addView(yearSpinner); filterRow.addView(monthSpinner)
+
+        val tvMonthSummary = label("", 15f, "#FFFFFF").apply { setPadding(0, 18, 0, 4) }
+        val yearsList = listOf("2026", "2027", "2028", "2029", "2030")
+        val allMonthsEs = listOf(
+            "01" to "Enero", "02" to "Febrero", "03" to "Marzo", "04" to "Abril", "05" to "Mayo", "06" to "Junio",
+            "07" to "Julio", "08" to "Agosto", "09" to "Septiembre", "10" to "Octubre", "11" to "Noviembre", "12" to "Diciembre"
+        )
+        var activeMonthPairs = listOf<Pair<String, String>>()
+
+        fun updateMonthStats(y: String, m: String) {
+            val key = "$m/$y"
+            var mKm = 0.0; var mLit = 0.0; var mCost = 0.0; var mCnt = 0
+            for (i in 0 until allTrips.length()) {
+                val tr = allTrips.getJSONObject(i)
+                val dt = tr.optString("date", "")
+                val tKey = tr.optString("monthYear", "").ifEmpty { if (dt.length >= 10) dt.substring(3, 10) else "" }
+                if (tKey == key) {
+                    val d = tr.optDouble("distanceKm", 0.0)
+                    val l = (d / 100.0) * tr.optDouble("consumption", 0.0)
+                    mKm += d; mLit += l; mCost += l * tr.optDouble("fuelPrice", 0.0); mCnt++
+                }
+            }
+            tvMonthSummary.text = "• Trayectos ($key): $mCnt\n• Distancia: ${String.format("%.2f", mKm)} km\n• Combustible: ${String.format("%.2f", mLit)} L\n• Gasto del mes: ${String.format("%.2f", mCost)} €"
+        }
+
+        val nowY = SimpleDateFormat("yyyy", Locale.getDefault()).format(Date())
+        val nowM = SimpleDateFormat("MM", Locale.getDefault()).format(Date())
+        yearSpinner.adapter = createDarkSpinnerAdapter(yearsList)
+        yearSpinner.setSelection(yearsList.indexOf(nowY).coerceAtLeast(0))
+
+        yearSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val y = yearsList[pos]
+                activeMonthPairs = if (y == "2026") allMonthsEs.subList(9, 12) else allMonthsEs
+                monthSpinner.adapter = createDarkSpinnerAdapter(activeMonthPairs.map { it.second })
+                val idx = activeMonthPairs.indexOfFirst { it.first == nowM }.coerceAtLeast(0)
+                monthSpinner.setSelection(idx)
+                updateMonthStats(y, activeMonthPairs[idx].first)
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        monthSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val y = yearsList[yearSpinner.selectedItemPosition]
+                if (pos in activeMonthPairs.indices) updateMonthStats(y, activeMonthPairs[pos].first)
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+
+        monthCard.addView(filterRow); monthCard.addView(tvMonthSummary)
+        viewProfileContainer.addView(monthCard)
+
+        viewProfileContainer.addView(label("🚗 RESUMEN POR VEHÍCULO", 13f, "#AAAAAA", true).apply { setPadding(0, 8, 0, 12) })
+        for (i in 0 until cars.length()) {
+            val c = cars.getJSONObject(i)
+            val cId = c.getLong("id")
+            var cKm = 0.0; var cCost = 0.0; var cMax = 0.0
+            for (t in 0 until allTrips.length()) {
+                val tr = allTrips.getJSONObject(t)
+                if (tr.optLong("carId", -1L) == cId) {
+                    val d = tr.optDouble("distanceKm", 0.0)
+                    val s = tr.optDouble("maxSpeedKmh", 0.0)
+                    cKm += d; cCost += (d / 100.0) * tr.optDouble("consumption", 0.0) * tr.optDouble("fuelPrice", 0.0)
+                    if (s > cMax) cMax = s
+                }
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                setPadding(22, 16, 22, 16)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+            }
+            card.addView(label("${c.optString("brand")} ${c.optString("model")}", 15f, "#FFFFFF", true))
+            card.addView(label("Recorrido: ${String.format("%.1f", cKm)} km | Punta: ${String.format("%.0f", cMax)} km/h | Gastado: ${String.format("%.2f", cCost)} €", 13f, "#00E676"))
+            viewProfileContainer.addView(card)
+        }
+    }
+
+    private fun toggleTracking() {
+        if (!TrackService.isTracking) {
+            if (!hasLocationPermission()) { checkPermissions(); return }
+            if (getCarsArray().length() == 0) {
+                Toast.makeText(this, "Primero añade tu coche", Toast.LENGTH_LONG).show()
+                showAddCarDialog()
+                return
+            }
+            savedRouteMaxPoint = null; savedRouteMaxSpeedVal = 0.0
+            val intent = Intent(this, TrackService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+            updateButtonState(true)
+        } else {
+            val unlocked = saveCurrentTripAndCheckAchievements()
+            stopService(Intent(this, TrackService::class.java))
+            updateButtonState(false)
+            renderRecentHistory()
+            if (unlocked.isNotEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("🏆 ¡NUEVO LOGRO DESBLOQUEADO!")
+                    .setMessage("¡Enhorabuena! Has desbloqueado:\n\n" + unlocked.joinToString("\n") { "• 🏆 $it" })
+                    .setPositiveButton("¡Genial!", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun updateButtonState(tracking: Boolean) {
+        if (tracking) {
+            btnStartStop.text = "FINALIZAR Y GUARDAR TRAYECTO"
+            btnStartStop.setBackgroundColor(Color.parseColor("#FF5252"))
+            btnStartStop.setTextColor(Color.WHITE)
+            btnPauseResume.visibility = View.VISIBLE
+        } else {
+            btnStartStop.text = "INICIAR RUTA"
+            btnStartStop.setBackgroundColor(Color.parseColor("#00E676"))
+            btnStartStop.setTextColor(Color.BLACK)
+            btnPauseResume.visibility = View.GONE
+            tvPauseBanner.visibility = View.GONE
+        }
+    }
+
+    private fun updateLiveUI() {
+        val dist = TrackService.distanceKm
+        val sec = TrackService.activeDurationSec
+        val avg = if (sec > 5) (dist / (sec / 3600.0)) else 0.0
+        val cons = parseDoubleSafe(etConsumption.text.toString())
+        val price = parseDoubleSafe(etFuelPrice.text.toString())
+        val lit = (dist / 100.0) * cons
+
+        tvSpeed.text = "${String.format("%.0f", TrackService.currentSpeedKmh)} km/h"
+        tvMaxSpeed.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
+        tvAvgSpeed.text = "${String.format("%.1f", avg)} km/h"
+        tvDistance.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
+        tvCost.text = "Gasto: ${String.format("%.2f", lit * price)} € (${String.format("%.2f", lit)} L)"
+
+        if (TrackService.isTracking) {
+            btnPauseResume.visibility = View.VISIBLE
+            if (TrackService.isPaused) {
+                btnPauseResume.text = "▶ REANUDAR TRAYECTO"
+                btnPauseResume.setBackgroundColor(Color.parseColor("#00E676"))
+                tvPauseBanner.visibility = View.VISIBLE
+                tvPauseBanner.text = if (TrackService.isAutoPaused) {
+                    "⏸ AUTO-PAUSA (+3 min parado). Se reanuda al moverte 10 s (${TrackService.movingResumeSec}/10 s)"
+                } else {
+                    "⏸ PAUSA MANUAL (O muévete 10 s para reanudar: ${TrackService.movingResumeSec}/10 s)"
+                }
+            } else {
+                btnPauseResume.text = "⏸ PAUSAR TRAYECTO"
+                btnPauseResume.setBackgroundColor(Color.parseColor("#FFD54F"))
+                tvPauseBanner.visibility = View.GONE
+            }
+        }
+
+        TrackService.currentGeoPoint?.let { currentUserGeoPoint = it }
+        if (TrackService.isTracking && TrackService.routePoints.isNotEmpty()) {
+            polyline.setPoints(ArrayList(TrackService.routePoints))
+            mapView.controller.setCenter(TrackService.routePoints.last())
+        }
+        mapView.invalidate()
+    }
+
+    private fun saveCurrentTripAndCheckAchievements(): List<String> {
+        val dist = TrackService.distanceKm
+        val sec = TrackService.activeDurationSec
+        val avg = if (sec > 5) (dist / (sec / 3600.0)) else 0.0
+        val cons = parseDoubleSafe(etConsumption.text.toString())
+        val price = parseDoubleSafe(etFuelPrice.text.toString())
+        val activeId = getActiveCarId()
+        val cars = getCarsArray()
+        var carName = "Coche"
+        for (i in 0 until cars.length()) {
+            val c = cars.getJSONObject(i)
+            if (c.getLong("id") == activeId) { carName = "${c.optString("brand")} ${c.optString("model")}"; break }
+        }
+
+        val oldHistory = getTripsArray()
+        val before = getUnlockedTrophyTitlesForCar(activeId, oldHistory)
+        val maxPt = TrackService.maxSpeedPoint ?: TrackService.routePoints.lastOrNull()
+        val now = Date()
+
+        val tripJson = JSONObject().apply {
+            put("id", System.currentTimeMillis())
+            put("carId", activeId)
+            put("carName", carName)
+            put("date", SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(now))
+            put("monthYear", SimpleDateFormat("MM/yyyy", Locale.getDefault()).format(now))
+            put("distanceKm", dist)
+            put("durationSec", sec)
+            put("avgSpeedKmh", avg)
+            put("maxSpeedKmh", TrackService.maxSpeedKmh)
+            put("consumption", cons)
+            put("fuelPrice", price)
+            if (maxPt != null) { put("maxSpeedLat", maxPt.latitude); put("maxSpeedLon", maxPt.longitude) }
+            val pts = JSONArray()
+            for (pt in TrackService.routePoints) pts.put(JSONArray().put(pt.latitude).put(pt.longitude))
+            put("points", pts)
+        }
+
+        val newHistory = JSONArray().apply { put(tripJson) }
+        for (i in 0 until oldHistory.length()) newHistory.put(oldHistory.getJSONObject(i))
+        getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", newHistory.toString()).apply()
+
+        val after = getUnlockedTrophyTitlesForCar(activeId, newHistory)
+        return (after - before).toList()
+    }
+
+    private fun renderRecentHistory() {
+        recentHistoryContainer.removeAllViews()
+        val arr = getTripsArray()
+        var count = 0
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            if (recentFilterCarId == -1L || item.optLong("carId", -1L) == recentFilterCarId) {
+                count++
+                recentHistoryContainer.addView(createTripHistoryCard(i, item, false) { renderRecentHistory() })
+            }
+        }
+        if (count == 0) recentHistoryContainer.addView(label("No hay trayectos para este filtro.", 13f, "#666666"))
+    }
+
+    private fun createTripHistoryCard(index: Int, item: JSONObject, isHighlighted: Boolean, onChanged: () -> Unit): View {
+        val dist = item.optDouble("distanceKm", 0.0)
+        val maxSpd = item.optDouble("maxSpeedKmh", 0.0)
+        val avgSpd = item.optDouble("avgSpeedKmh", 0.0)
+        val cons = item.optDouble("consumption", 0.0)
+        val price = item.optDouble("fuelPrice", 0.0)
+        val lit = (dist / 100.0) * cons
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(if (isHighlighted) "#2E3B2F" else "#1E1E1E"))
+            setPadding(24, 20, 24, 20)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+            setOnClickListener {
+                drawSavedRouteOnMainMap(item)
+                showTripMapAndEditDialog(index, item, onChanged)
+            }
+        }
+        card.addView(label("🚗 ${item.optString("carName", "Coche")}  |  ${item.optString("date")}  —  ${String.format("%.2f", dist)} km", 14f, "#FFFFFF", true))
+        card.addView(label("Media: ${String.format("%.1f", avgSpd)} km/h | 📍 Punta: ${String.format("%.0f", maxSpd)} km/h", 13f, "#29B6F6").apply { setPadding(0, 4, 0, 4) })
+        card.addView(label("Total: ${String.format("%.2f", lit * price)} € (${String.format("%.2f", lit)} L a ${String.format("%.1f", cons)} L/100km)  [Ver Mapa]", 13f, "#00E676"))
+        return card
+    }
+
+    private fun extractGeoPointsAndMaxPoint(tripJson: JSONObject): Pair<List<GeoPoint>, GeoPoint?> {
+        val ptsArray = tripJson.optJSONArray("points")
+        val list = mutableListOf<GeoPoint>()
+        if (ptsArray != null) {
+            for (i in 0 until ptsArray.length()) {
+                val p = ptsArray.getJSONArray(i)
+                list.add(GeoPoint(p.getDouble(0), p.getDouble(1)))
+            }
+        }
+        val maxPt = if (tripJson.has("maxSpeedLat") && tripJson.has("maxSpeedLon")) {
+            GeoPoint(tripJson.getDouble("maxSpeedLat"), tripJson.getDouble("maxSpeedLon"))
+        } else list.lastOrNull()
+        return list to maxPt
+    }
+
+    private fun drawSavedRouteOnMainMap(tripJson: JSONObject) {
+        val (pts, maxPt) = extractGeoPointsAndMaxPoint(tripJson)
+        savedRouteMaxPoint = maxPt
+        savedRouteMaxSpeedVal = tripJson.optDouble("maxSpeedKmh", 0.0)
+        if (pts.isNotEmpty()) {
+            polyline.setPoints(pts)
+            mapView.controller.setZoom(15.5)
+            mapView.controller.setCenter(maxPt ?: pts.first())
+            mapView.invalidate()
+        }
+    }
+
+    private fun showTripMapAndEditDialog(index: Int, tripJson: JSONObject, onChanged: () -> Unit) {
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#181818")) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 24, 32, 16) }
+
+        val (geoPoints, maxPt) = extractGeoPointsAndMaxPoint(tripJson)
+        val maxSpd = tripJson.optDouble("maxSpeedKmh", 0.0)
+        val avgSpd = tripJson.optDouble("avgSpeedKmh", 0.0)
+        val dist = tripJson.optDouble("distanceKm", 0.0)
+
+        val detailMap = MapView(this).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            controller.setZoom(15.5)
+            controller.setCenter(maxPt ?: geoPoints.firstOrNull() ?: GeoPoint(40.4168, -3.7038))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 580).apply { bottomMargin = 14 }
+        }
+        lockMapTouchScroll(detailMap)
+
+        val detailPoly = Polyline().apply {
+            outlinePaint.color = Color.parseColor("#29B6F6")
+            outlinePaint.strokeWidth = 12f
+            if (geoPoints.isNotEmpty()) setPoints(geoPoints)
+        }
+        detailMap.overlays.add(detailPoly)
+        detailMap.overlays.add(createMapMarkersOverlay(false, maxPt, maxSpd))
+        box.addView(detailMap)
+
+        box.addView(label("Distancia: ${String.format("%.2f", dist)} km  |  Media: ${String.format("%.1f", avgSpd)} km/h  |  🔴 Punta: ${String.format("%.0f", maxSpd)} km/h", 13f, "#FFFFFF", true).apply { setPadding(0, 4, 0, 18) })
+        box.addView(label("⚙️ Ajustar consumo o precio de gasolina (Secundario):", 12f, "#AAAAAA", true).apply { setPadding(0, 4, 0, 8) })
+
+        val editRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val inputCons = createInputField(editRow, "Consumo (L/100km)", tripJson.optDouble("consumption", 6.8).toString())
+        val inputPrice = createInputField(editRow, "Gasolina (€/L)", tripJson.optDouble("fuelPrice", 1.55).toString())
+        box.addView(editRow)
+        scroll.addView(box)
+
+        AlertDialog.Builder(this)
+            .setTitle("${tripJson.optString("carName")} — ${tripJson.optString("date")}")
+            .setView(scroll)
+            .setPositiveButton("Guardar cambios") { _, _ ->
+                tripJson.put("consumption", parseDoubleSafe(inputCons.text.toString()))
+                tripJson.put("fuelPrice", parseDoubleSafe(inputPrice.text.toString()))
+                val arr = getTripsArray()
+                arr.put(index, tripJson)
+                getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", arr.toString()).apply()
+                onChanged()
+            }
+            .setNeutralButton("Borrar ruta") { _, _ ->
+                val arr = getTripsArray()
+                val updated = JSONArray()
+                for (i in 0 until arr.length()) if (i != index) updated.put(arr.getJSONObject(i))
+                getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", updated.toString()).apply()
+                onChanged()
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun label(txt: String, size: Float, hex: String, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = txt
+            textSize = size
+            setTextColor(Color.parseColor(hex))
+            if (bold) setTypeface(null, Typeface.BOLD)
+        }
+    }
+
+    private fun createDarkSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
+        return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
+                return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD) }
+            }
+            override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
+                return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#262626")); setPadding(32, 24, 32, 24) }
+            }
+        }
+    }
+
+    private fun createMetricCard(parent: LinearLayout, title: String, initVal: String, colorHex: String): TextView {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(20, 16, 20, 16)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 6, 6, 6) }
+        }
+        val tvVal = label(initVal, 16f, colorHex, true)
+        card.addView(label(title, 11f, "#888888"))
+        card.addView(tvVal)
+        parent.addView(card)
+        return tvVal
+    }
+
+    private fun createInputField(parent: LinearLayout, hintText: String, defaultVal: String): EditText {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(8, 0, 8, 0) }
+        }
+        val edit = EditText(this).apply {
+            setText(defaultVal)
+            setTextColor(Color.WHITE)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        wrap.addView(label(hintText, 12f, "#BBBBBB"))
+        wrap.addView(edit)
+        parent.addView(wrap)
+        return edit
+    }
+
+    private fun parseDoubleSafe(str: String): Double = str.replace(',', '.').toDoubleOrNull() ?: 0.0
+
+    @SuppressLint("MissingPermission")
+    private fun startIdleLocationUpdates() {
+        if (!hasLocationPermission()) return
+        try {
+            val g = idleLocationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val n = idleLocationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            val best = if (g != null && n != null) (if (g.time >= n.time) g else n) else (g ?: n)
+            best?.let {
+                val pt = GeoPoint(it.latitude, it.longitude)
+                currentUserGeoPoint = pt
+                if (!hasCenteredInitially) { hasCenteredInitially = true; mapView.controller.setZoom(16.0); mapView.controller.setCenter(pt) }
+                mapView.invalidate()
+            }
+            if (idleLocationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                idleLocationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 2f, idleLocationListener, Looper.getMainLooper())
+            }
+            if (idleLocationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                idleLocationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5f, idleLocationListener, Looper.getMainLooper())
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun hasLocationPermission(): Boolean = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun checkPermissions() {
+        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        ActivityCompat.requestPermissions(this, perms.toTypedArray(), 101)
+    }
+
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, gr: IntArray) {
+        super.onRequestPermissionsResult(rc, p, gr)
+        if (hasLocationPermission()) startIdleLocationUpdates()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+        startIdleLocationUpdates()
+        updateButtonState(TrackService.isTracking)
+        updateLiveUI()
+        TrackService.onUpdate = { runOnUiThread { updateLiveUI() } }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mapView.onPause()
+        idleLocationManager.removeUpdates(idleLocationListener)
+        TrackService.onUpdate = null
+    }
+}
