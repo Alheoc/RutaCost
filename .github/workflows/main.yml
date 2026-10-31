@@ -5,6 +5,9 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,6 +20,21 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Ensure persistent APK signature
+        run: |
+          mkdir -p ~/.android
+          if [ -f "fixed-debug.keystore" ]; then
+            cp fixed-debug.keystore ~/.android/debug.keystore
+          else
+            keytool -genkey -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            cp fixed-debug.keystore ~/.android/debug.keystore
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add fixed-debug.keystore
+            git commit -m "Guardar firma fija para actualizaciones de APK [skip ci]" || true
+            git push || true
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
