@@ -8,8 +8,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
 
-    <!-- Necesario en Android 14/15 (Pixel 9 Pro) para enlazar con Android Auto -->
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
         <intent>
@@ -19,7 +20,7 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@android:drawable/ic_menu_mylocation"
+        android:icon="@drawable/ic_launcher_car"
         android:label="RutaCost"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar">
@@ -52,10 +53,13 @@
             android:name=".RutaCostCarService"
             android:enabled="true"
             android:exported="true"
-            android:label="RutaCost">
+            android:icon="@drawable/ic_launcher_car"
+            android:label="RutaCost"
+            android:permission="androidx.car.app.BIND_CAR_APP_SERVICE">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.POI" />
+                <category android:name="androidx.car.app.category.IOT" />
             </intent-filter>
         </service>
     </application>
