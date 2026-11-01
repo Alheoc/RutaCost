@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Ensure persistent APK signature
+      - name: Persistent APK Signature
         run: |
           mkdir -p ~/.android
           if [ -f "fixed-debug.keystore" ]; then
@@ -32,7 +32,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git add fixed-debug.keystore
-            git commit -m "Guardar firma fija para actualizaciones de APK [skip ci]" || true
+            git commit -m "Lock APK keystore signature [skip ci]" || true
             git push || true
           fi
 
