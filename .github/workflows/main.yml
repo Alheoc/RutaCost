@@ -23,22 +23,21 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Persistent APK Signature
+      - name: Lock Persistent Keystore
         run: |
-          mkdir -p ~/.android
-          if [ -f "fixed-debug.keystore" ]; then
-            echo "Firma permanente encontrada. Reutilizando firma..."
-            cp fixed-debug.keystore ~/.android/debug.keystore
-          else
-            echo "Generando firma permanente definitiva..."
-            keytool -genkey -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            cp fixed-debug.keystore ~/.android/debug.keystore
+          if [ ! -f "settings.gradle" ]; then
+            cd */
+          fi
+          if [ ! -f "fixed-debug.keystore" ]; then
+            keytool -genkey -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RutaCost,O=Alheoc,C=ES"
             git config --global user.name "github-actions[bot]"
             git config --global user.email "github-actions[bot]@users.noreply.github.com"
             git add fixed-debug.keystore
-            git commit -m "Guardar firma fija permanente [skip ci]" || true
+            git commit -m "Guardar llave criptografica fija [skip ci]" || true
             git push origin HEAD:${{ github.ref_name }} || true
           fi
+          mkdir -p ~/.android
+          cp fixed-debug.keystore ~/.android/debug.keystore
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
