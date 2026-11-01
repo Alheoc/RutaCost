@@ -49,13 +49,13 @@ import kotlin.math.max
 class MainActivity : AppCompatActivity() {
 
     private var isEn = false
-    private var isModernHud = true // Por defecto arranca en la nueva interfaz Cockpit HUD 2026
+    private var isModernHud = true
+    private var isDarkMap = true
     private var currentSection = 0
     private fun tr(es: String, en: String): String = if (isEn) en else es
 
     private lateinit var rootFrame: FrameLayout
 
-    // Referencias compartidas de Mapas y Ubicación
     private var mapView: MapView? = null
     private var stageMap: MapView? = null
     private var mainMapHeatmapMode = false
@@ -68,7 +68,6 @@ class MainActivity : AppCompatActivity() {
     private var hasCenteredInitially = false
     private lateinit var idleLocationManager: LocationManager
 
-    // Referencias de UI en vivo (sirven tanto para HUD como para Clásica)
     private var activeCarSpinner: Spinner? = null
     private var tvSpeed: TextView? = null
     private var tvMaxSpeed: TextView? = null
@@ -90,7 +89,7 @@ class MainActivity : AppCompatActivity() {
     private var viewProfileContainer: LinearLayout? = null
     private var viewSettingsContainer: LinearLayout? = null
     private var navSpinnerClassic: Spinner? = null
-    private var bottomDockButtons = mutableListOf<TextView>()
+    private var bottomDockButtons = mutableListOf<LinearLayout>()
 
     private var recentFilterCarId = -1L
     private var selectedGarageCarId = -1L
@@ -99,7 +98,6 @@ class MainActivity : AppCompatActivity() {
     private var suppressConsumptionWatcher = false
     private var suppressNavSpinner = false
 
-    // Variables de Tramos (Time Attack)
     private var selectedStageIdx = 0
     private var selectedRivalRunIdx = 0
     private var isPickingStagePoints = false
@@ -154,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isModernHud = prefs.getBoolean("ui_modern_hud", true)
+        isDarkMap = prefs.getBoolean("map_dark_mode", true)
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#070A12"))
@@ -164,7 +163,23 @@ class MainActivity : AppCompatActivity() {
         rebuildEntireUI(currentSection)
     }
 
-    // RECONSTRUYE EN TIEMPO REAL ENTRE LA INTERFAZ COCKPIT HUD 2026 Y LA INTERFAZ CLÁSICA
+    // FILTRO NOCTURNO PARA MAPAS (INVIERTE LAS TESELAS DE CARRETERA SIN ALTERAR LOS COLORES DEL TRAZADO NI PUNTO AZUL)
+    private fun applyMapDarkMode(map: MapView?) {
+        if (map == null) return
+        if (isDarkMap) {
+            val matrix = ColorMatrix(floatArrayOf(
+                -0.85f, 0f, 0f, 0f, 235f,
+                0f, -0.82f, 0f, 0f, 240f,
+                0f, 0f, -0.72f, 0f, 250f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
+        } else {
+            map.overlayManager.tilesOverlay.setColorFilter(null)
+        }
+        map.invalidate()
+    }
+
     private fun rebuildEntireUI(targetSection: Int = 0) {
         currentSection = targetSection
         mapView?.onPause()
@@ -186,7 +201,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================================
-    // 1. NUEVA INTERFAZ "COCKPIT HUD 2026" (MAPA FULL-SCREEN, CÁPSULAS FLOTANTES Y BOTTOM DOCK)
+    // 1. INTERFAZ COCKPIT HUD 2026 MEJORADA (BARRA SUPERIOR E INFERIOR UN 50% MÁS GRANDES)
     // =========================================================================================
 
     private fun buildModernCockpitUI() {
@@ -199,11 +214,9 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
-        // Vista 0: Mapa Full-Screen con HUD flotante
         viewMapContainer = buildModernHudMapScreen()
         contentArea.addView(viewMapContainer)
 
-        // Vistas con scroll limpio para Garaje, Logros, Perfil y Ajustes
         fun createScrollablePage(): Pair<ScrollView, LinearLayout> {
             val sv = ScrollView(this).apply {
                 isFillViewport = true
@@ -219,10 +232,8 @@ class MainActivity : AppCompatActivity() {
             return sv to ll
         }
 
-        val garagePage = createScrollablePage()
-        viewGarageContainer = garagePage.second
+        viewGarageContainer = createScrollablePage().second
 
-        // Vista 2: Tramos en modo Cockpit HUD
         val stagesScroll = ScrollView(this).apply {
             isFillViewport = true
             visibility = View.GONE
@@ -236,23 +247,18 @@ class MainActivity : AppCompatActivity() {
         contentArea.addView(stagesScroll)
         viewStagesContainer = stagesInner
 
-        val achPage = createScrollablePage()
-        viewAchievementsContainer = achPage.second
-
-        val profPage = createScrollablePage()
-        viewProfileContainer = profPage.second
-
-        val setPage = createScrollablePage()
-        viewSettingsContainer = setPage.second
+        viewAchievementsContainer = createScrollablePage().second
+        viewProfileContainer = createScrollablePage().second
+        viewSettingsContainer = createScrollablePage().second
 
         mainWrapper.addView(contentArea)
 
-        // BARRA DE NAVEGACIÓN INFERIOR (BOTTOM DOCK DE 1 TOQUE)
+        // BARRA DE MENÚ INFERIOR (BOTTOM DOCK UN 55% MÁS GRANDE Y VISUAL)
         val dockBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = roundedBox("#0F172A", 0f, "#1E293B", 2)
-            setPadding(12, 14, 12, 18)
+            background = roundedBox("#0F172A", 0f, "#26334D", 3)
+            setPadding(14, 22, 14, 26)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
@@ -266,19 +272,31 @@ class MainActivity : AppCompatActivity() {
         )
 
         tabs.forEachIndexed { index, pair ->
-            val tabBtn = TextView(this).apply {
-                text = "${pair.first}\n${pair.second}"
+            val tabBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(8, 12, 8, 12)
+                setPadding(10, 18, 10, 18)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(4, 0, 4, 0)
+                    setMargins(6, 0, 6, 0)
                 }
+                val iconTv = TextView(this@MainActivity).apply {
+                    text = pair.first
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                }
+                val labelTv = TextView(this@MainActivity).apply {
+                    text = pair.second
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, 4, 0, 0)
+                }
+                addView(iconTv)
+                addView(labelTv)
                 setOnClickListener { showSection(index) }
             }
-            bottomDockButtons.add(tabBtn)
-            dockBar.addView(tabBtn)
+            bottomDockButtons.add(tabBox)
+            dockBar.addView(tabBox)
         }
 
         mainWrapper.addView(dockBar)
@@ -291,7 +309,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // 1. MAPA A PANTALLA COMPLETA DE FONDO
+        // 1. MAPA A PANTALLA COMPLETA CON SOPORTE MODO OSCURO
         val mView = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
@@ -309,9 +327,10 @@ class MainActivity : AppCompatActivity() {
             getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal }
         ))
         mapView = mView
+        applyMapDarkMode(mView)
         frame.addView(mView)
 
-        // 2. CÁPSULA SUPERIOR FLOTANTE (SELECTOR DE COCHE + BOTONES DE MAPA DE CALOR Y GPS)
+        // 2. PANEL SUPERIOR FLOTANTE GRANDE Y MUY INTUITIVO (2 FILAS CLARAS)
         val topStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
@@ -319,84 +338,126 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val topPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox("#E60F172A", 42f, "#3338BDF8", 2)
-            setPadding(24, 12, 16, 12)
+        val topPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#F20F172A", 36f, "#38BDF8", 2)
+            setPadding(24, 20, 24, 20)
         }
 
+        // Fila 1 del panel superior: Selector de vehículo grande + botón "+ Coche"
+        val carRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBox("#161F30", 24f, "#26334D")
+            setPadding(20, 12, 16, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = 16
+            }
+        }
         activeCarSpinner = Spinner(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        topPill.addView(activeCarSpinner)
+        val btnQuickAddCar = modernButton(tr("+ Coche", "+ Car"), "#38BDF8", "#0B0F19") {
+            showAddCarDialog()
+        }.apply {
+            textSize = 13f
+            setPadding(22, 12, 22, 12)
+        }
+        carRow.addView(activeCarSpinner)
+        carRow.addView(btnQuickAddCar)
+        topPanel.addView(carRow)
 
-        val legendBanner = label("🟢 <50  🟡 50-90  🟠 90-120  🔴 >120 km/h", 11f, "#F8FAFC", true).apply {
+        val legendBanner = label("🟢 <50   🟡 50-90   🟠 90-120   🔴 >120 km/h", 12f, "#F8FAFC", true).apply {
             gravity = Gravity.CENTER
-            background = roundedBox("#D90F172A", 24f, "#F59E0B")
-            setPadding(16, 8, 16, 8)
+            background = roundedBox("#E60F172A", 22f, "#F59E0B")
+            setPadding(18, 12, 18, 12)
             visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+        }
+
+        // Fila 2 del panel superior: 3 Botones Grandes con Icono + Texto Claro
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
 
         val btnHeatQuick = Button(this).apply {
-            text = if (mainMapHeatmapMode) "🔥" else "🌈"
-            textSize = 15f
-            background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 30f)
-            layoutParams = LinearLayout.LayoutParams(100, 92).apply { rightMargin = 8 }
+            text = if (mainMapHeatmapMode) tr("🔥 Calor: ON", "🔥 Heat: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
+            background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
+            setPadding(14, 20, 14, 20)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
             setOnClickListener {
                 mainMapHeatmapMode = !mainMapHeatmapMode
-                text = if (mainMapHeatmapMode) "🔥" else "🌈"
-                background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 30f)
+                text = if (mainMapHeatmapMode) tr("🔥 Calor: ON", "🔥 Heat: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
+                setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
+                background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
                 legendBanner.visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
                 mapView?.invalidate()
             }
         }
+
         val btnCenterQuick = Button(this).apply {
-            text = "🎯"
-            textSize = 15f
-            background = roundedBox("#1E293B", 30f)
-            layoutParams = LinearLayout.LayoutParams(100, 92).apply { rightMargin = 8 }
+            text = tr("🎯 Mi Ubicación", "🎯 My Location")
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            background = roundedBox("#1E293B", 24f, "#38BDF8")
+            setPadding(14, 20, 14, 20)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
             setOnClickListener {
                 val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
                 if (loc != null) {
                     mapView?.controller?.setZoom(16.5)
                     mapView?.controller?.animateTo(loc)
-                } else startIdleLocationUpdates()
+                } else {
+                    startIdleLocationUpdates()
+                    Toast.makeText(this@MainActivity, tr("Buscando señal GPS...", "Searching GPS..."), Toast.LENGTH_SHORT).show()
+                }
             }
         }
+
         val btnHistoryDrawer = Button(this).apply {
-            text = "📂"
-            textSize = 15f
-            background = roundedBox("#1E293B", 30f)
-            layoutParams = LinearLayout.LayoutParams(100, 92)
+            text = tr("📂 Historial", "📂 History")
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            background = roundedBox("#1E293B", 24f, "#334155")
+            setPadding(14, 20, 14, 20)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { showRecentTripsBottomSheet() }
         }
 
-        topPill.addView(btnHeatQuick)
-        topPill.addView(btnCenterQuick)
-        topPill.addView(btnHistoryDrawer)
-        topStack.addView(topPill)
+        actionsRow.addView(btnHeatQuick)
+        actionsRow.addView(btnCenterQuick)
+        actionsRow.addView(btnHistoryDrawer)
+        topPanel.addView(actionsRow)
+
+        topStack.addView(topPanel)
         topStack.addView(legendBanner)
 
-        tvPauseBanner = label("", 12f, "#0B0F19", true).apply {
+        tvPauseBanner = label("", 13f, "#0B0F19", true).apply {
             background = roundedBox("#F59E0B", 24f)
             gravity = Gravity.CENTER
-            setPadding(16, 10, 16, 10)
+            setPadding(18, 14, 18, 14)
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
         }
         topStack.addView(tvPauseBanner)
         frame.addView(topStack)
 
-        // Campos ocultos sincronizados para mantener cálculo en vivo de consumo y gasolina
         etConsumption = EditText(this).apply { setText(prefs.getString("last_cons", "6.8") ?: "6.8") }
         etFuelPrice = EditText(this).apply { setText(prefs.getString("last_price", "1.55") ?: "1.55") }
 
-        // 3. COCKPIT HUD INFERIOR FLOTANTE (VELOCÍMETRO DIGITAL GIGANTE + PÍLDORAS DE TELEMETRÍA)
+        // 3. COCKPIT HUD INFERIOR FLOTANTE
         val bottomHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox("#EB0B0F19", 40f, "#3338BDF8", 2)
+            background = roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
             setPadding(28, 22, 28, 24)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(24, 0, 24, 24)
@@ -409,44 +470,41 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
         }
 
-        // Columna Izquierda: Punta y Media
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        leftCol.addView(label(tr("PUNTA", "PEAK"), 10f, "#94A3B8", true))
-        tvMaxSpeed = label("0 km/h", 17f, "#F43F5E", true).apply { setPadding(0, 0, 0, 10) }
+        leftCol.addView(label(tr("VEL. PUNTA", "PEAK SPEED"), 11f, "#94A3B8", true))
+        tvMaxSpeed = label("0 km/h", 18f, "#F43F5E", true).apply { setPadding(0, 2, 0, 12) }
         leftCol.addView(tvMaxSpeed)
-        leftCol.addView(label(tr("MEDIA", "AVG"), 10f, "#94A3B8", true))
-        tvAvgSpeed = label("0 km/h", 16f, "#F8FAFC", true)
+        leftCol.addView(label(tr("VEL. MEDIA", "AVG SPEED"), 11f, "#94A3B8", true))
+        tvAvgSpeed = label("0 km/h", 17f, "#F8FAFC", true)
         leftCol.addView(tvAvgSpeed)
 
-        // Centro: Velocímetro Digital Protagonista
         val centerGauge = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBox("#161F30", 36f, "#38BDF8", 3)
-            setPadding(28, 16, 28, 16)
+            background = roundedBox("#161F30", 38f, "#38BDF8", 3)
+            setPadding(32, 18, 32, 18)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(16, 0, 16, 0)
             }
         }
-        tvSpeed = label("0", 42f, "#38BDF8", true).apply { gravity = Gravity.CENTER }
+        tvSpeed = label("0", 44f, "#38BDF8", true).apply { gravity = Gravity.CENTER }
         centerGauge.addView(tvSpeed)
-        centerGauge.addView(label("KM/H", 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+        centerGauge.addView(label("KM/H", 11f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
 
-        // Columna Derecha: Distancia y Coste (Tocando el coste se edita consumo/precio rápido)
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { showQuickFuelAdjustDialog() }
         }
-        rightCol.addView(label(tr("DISTANCIA", "DISTANCE"), 10f, "#94A3B8", true))
-        tvDistance = label("0.00 km", 15f, "#F8FAFC", true).apply { setPadding(0, 0, 0, 10) }
+        rightCol.addView(label(tr("DISTANCIA", "DISTANCE"), 11f, "#94A3B8", true))
+        tvDistance = label("0.00 km", 16f, "#F8FAFC", true).apply { setPadding(0, 2, 0, 12) }
         rightCol.addView(tvDistance)
-        rightCol.addView(label(tr("COSTE (Toca ⛽)", "COST (Tap ⛽)"), 10f, "#10B981", true))
-        tvCost = label("0.00 €", 16f, "#10B981", true)
+        rightCol.addView(label(tr("COSTE (Toca ⛽)", "COST (Tap ⛽)"), 11f, "#10B981", true))
+        tvCost = label("0.00 €", 17f, "#10B981", true)
         rightCol.addView(tvCost)
 
         telemetryGrid.addView(leftCol)
@@ -454,20 +512,20 @@ class MainActivity : AppCompatActivity() {
         telemetryGrid.addView(rightCol)
         bottomHud.addView(telemetryGrid)
 
-        // Fila de Botones de Acción (Pausa + Iniciar/Parar)
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        btnPauseResume = modernButton("⏸", "#F59E0B", "#0B0F19") {
+        btnPauseResume = modernButton("⏸ Pausa", "#F59E0B", "#0B0F19") {
             TrackService.toggleManualPause()
             updateLiveUI()
         }.apply {
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(140, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 12 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 12 }
         }
         btnStartStop = modernButton(tr("▶ INICIAR RUTA", "▶ START ROUTE"), "#10B981", "#0B0F19") { toggleTracking() }.apply {
-            textSize = 15f
+            textSize = 16f
+            setPadding(0, 24, 0, 24)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         actionRow.addView(btnPauseResume)
@@ -560,7 +618,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================================
-    // 2. INTERFAZ CLÁSICA (PARA COMPARAR EN TIEMPO REAL CON EL INTERRUPTOR DE AJUSTES)
+    // 2. INTERFAZ CLÁSICA (PARA COMPARAR EN TIEMPO REAL)
     // =========================================================================================
 
     private fun buildClassicUI() {
@@ -608,7 +666,6 @@ class MainActivity : AppCompatActivity() {
         viewProfileContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         viewSettingsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
-        // Construcción del bloque Mapa clásico
         val carBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -639,6 +696,7 @@ class MainActivity : AppCompatActivity() {
             getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal }
         ))
         mapView = mView
+        applyMapDarkMode(mView)
         mapClassic.addView(mView)
         mapClassic.addView(createInteractiveMapControls(
             initialHeatmap = mainMapHeatmapMode,
@@ -739,10 +797,11 @@ class MainActivity : AppCompatActivity() {
             (viewProfileContainer?.parent as? View)?.visibility = if (pos == 4) View.VISIBLE else View.GONE
             (viewSettingsContainer?.parent as? View)?.visibility = if (pos == 5) View.VISIBLE else View.GONE
 
-            bottomDockButtons.forEachIndexed { idx, tv ->
+            bottomDockButtons.forEachIndexed { idx, box ->
                 val active = (idx == pos)
-                tv.setTextColor(Color.parseColor(if (active) "#38BDF8" else "#64748B"))
-                tv.background = if (active) roundedBox("#161F30", 20f, "#38BDF8", 2) else null
+                val labelTv = box.getChildAt(1) as? TextView
+                labelTv?.setTextColor(Color.parseColor(if (active) "#38BDF8" else "#94A3B8"))
+                box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
             }
         } else {
             suppressNavSpinner = true
@@ -832,8 +891,8 @@ class MainActivity : AppCompatActivity() {
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
 
         val btnLocate = modernButton(tr("🎯 Mi ubicación", "🎯 My location"), "#1E293B", "#38BDF8") { onCenterUser() }.apply {
-            textSize = 12f
-            setPadding(20, 14, 20, 14)
+            textSize = 13f
+            setPadding(22, 16, 22, 16)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
         }
         btnRow.addView(btnLocate)
@@ -850,12 +909,12 @@ class MainActivity : AppCompatActivity() {
 
         val btnHeat = Button(this).apply {
             text = if (heatmapActive) tr("🔥 Calor: ON", "🔥 Heatmap: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
-            textSize = 12f
+            textSize = 13f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
             background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
-            setPadding(22, 14, 22, 14)
+            setPadding(24, 16, 24, 16)
             setOnClickListener {
                 heatmapActive = !heatmapActive
                 text = if (heatmapActive) tr("🔥 Calor: ON", "🔥 Heatmap: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
@@ -968,7 +1027,7 @@ class MainActivity : AppCompatActivity() {
         return object : Overlay() {
             private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 13f
+                strokeWidth = 14f
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
             }
@@ -1256,7 +1315,6 @@ class MainActivity : AppCompatActivity() {
             container.addView(pickBanner)
         }
 
-        // MAPA DEL TRAMO CON DELTA INTEGRADO EN LA PARTE SUPERIOR
         val activeStage = if (stages.length() > 0) stages.getJSONObject(selectedStageIdx.coerceIn(0, stages.length() - 1)) else null
         val activeRuns = activeStage?.optJSONArray("runs") ?: JSONArray()
         val chosenRivalRun = if (activeRuns.length() > 0) activeRuns.getJSONObject(selectedRivalRunIdx.coerceIn(0, activeRuns.length() - 1)) else null
@@ -1279,6 +1337,7 @@ class MainActivity : AppCompatActivity() {
         }
         lockMapTouchScroll(sMap)
         stageMap = sMap
+        applyMapDarkMode(sMap)
 
         sMap.overlays.add(createRouteAndMarkersOverlay(
             isMainMap = true,
@@ -1334,19 +1393,18 @@ class MainActivity : AppCompatActivity() {
         ))
         mapFrame.addView(sMap)
 
-        // CÁPSULA DELTA FLOTANTE SOBRE EL MAPA DE TRAMO
         val floatingDeltaHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBox("#D90B0F19", 28f, "#38BDF8", 2)
-            setPadding(24, 12, 24, 12)
+            background = roundedBox("#EB0B0F19", 28f, "#38BDF8", 2)
+            setPadding(24, 14, 24, 14)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
                 setMargins(18, 18, 18, 0)
             }
         }
-        tvDeltaBig = label("DELTA  0.00 s", 28f, "#10B981", true).apply { gravity = Gravity.CENTER }
-        tvStageLiveChrono = label("00:00.0   •   0 km/h", 14f, "#F8FAFC", true).apply { gravity = Gravity.CENTER }
-        tvStageDistToGoal = label(tr("Meta GPS: Radio 10 m", "GPS Finish Gate: 10 m"), 11f, "#38BDF8").apply { gravity = Gravity.CENTER }
+        tvDeltaBig = label("DELTA  0.00 s", 30f, "#10B981", true).apply { gravity = Gravity.CENTER }
+        tvStageLiveChrono = label("00:00.0   •   0 km/h", 15f, "#F8FAFC", true).apply { gravity = Gravity.CENTER }
+        tvStageDistToGoal = label(tr("Meta GPS: Radio 10 m", "GPS Finish Gate: 10 m"), 12f, "#38BDF8").apply { gravity = Gravity.CENTER }
         floatingDeltaHud.addView(tvDeltaBig)
         floatingDeltaHud.addView(tvStageLiveChrono)
         floatingDeltaHud.addView(tvStageDistToGoal)
@@ -1493,6 +1551,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 520).apply { bottomMargin = 10 }
         }
         lockMapTouchScroll(dMap)
+        applyMapDarkMode(dMap)
         dMap.overlays.add(createRouteAndMarkersOverlay(
             isMainMap = true,
             getPoints = { pts },
@@ -2448,7 +2507,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== AJUSTES CON INTERRUPTOR ESCONDIDO DE INTERFAZ EN TIEMPO REAL ====================
+    // ==================== AJUSTES CON MODO OSCURO PARA MAPAS E INTERRUPTOR DE INTERFAZ ====================
 
     private fun buildBackupJsonString(): String {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
@@ -2537,7 +2596,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(24, 22, 24, 22)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
         }
-        prefsCard.addView(label(tr("🌐 IDIOMA Y AYUDAS", "🌐 LANGUAGE & TUTORIALS"), 15f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
+        prefsCard.addView(label(tr("🌐 IDIOMA, MAPA Y AYUDAS", "🌐 LANGUAGE, MAP & TUTORIALS"), 15f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
 
         val langSpinner = Spinner(this).apply {
             adapter = createModernSpinnerAdapter(listOf("🇪🇸 Español", "🇬🇧 English"))
@@ -2557,9 +2616,26 @@ class MainActivity : AppCompatActivity() {
         }
         prefsCard.addView(langSpinner)
 
+        // BOTÓN PARA ACTIVAR / DESACTIVAR EL MODO OSCURO EN LOS MAPAS
+        val btnDarkMap = modernButton(
+            if (isDarkMap) tr("🌙 Mapa en Modo Oscuro: ACTIVADO", "🌙 Dark Mode Map: ON")
+            else tr("☀️ Mapa en Modo Claro: ACTIVADO", "☀️ Light Mode Map: ON"),
+            if (isDarkMap) "#1E293B" else "#38BDF8",
+            if (isDarkMap) "#38BDF8" else "#0B0F19"
+        ) {
+            isDarkMap = !isDarkMap
+            prefs.edit().putBoolean("map_dark_mode", isDarkMap).apply()
+            applyMapDarkMode(mapView)
+            applyMapDarkMode(stageMap)
+            renderSettingsSection()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+        }
+        prefsCard.addView(btnDarkMap)
+
         prefsCard.addView(modernButton(
             tr("💡 Reactivar textos de ayuda / tutoriales", "💡 Re-enable help texts / tutorials"),
-            "#1E293B", "#38BDF8"
+            "#1E293B", "#F8FAFC"
         ) {
             prefs.edit()
                 .putBoolean("seen_tip_map", false)
@@ -2592,7 +2668,6 @@ class MainActivity : AppCompatActivity() {
         signatureBox.addView(label("Autor: @Alheoc", 15f, "#38BDF8", true).apply { gravity = Gravity.CENTER })
         signatureBox.addView(label("Alejandro Herrera", 14f, "#F8FAFC", true).apply { gravity = Gravity.CENTER; setPadding(0, 2, 0, 14) })
 
-        // INTERRUPTOR ESCONDIDO EN LA FIRMA PARA CAMBIAR ENTRE COCKPIT HUD 2026 Y CLÁSICA EN TIEMPO REAL
         val btnToggleUI = modernButton(
             if (isModernHud) tr("✨ Interfaz: Cockpit HUD 2026 (ON) — Toca para Clásica", "✨ UI: Cockpit HUD 2026 (ON) — Tap for Classic")
             else tr("📟 Interfaz: Clásica (OFF) — Toca para Cockpit HUD 2026", "📟 UI: Classic (OFF) — Tap for Cockpit HUD 2026"),
@@ -2601,7 +2676,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             isModernHud = !isModernHud
             prefs.edit().putBoolean("ui_modern_hud", isModernHud).apply()
-            rebuildEntireUI(0) // Te lleva directo al mapa para ver el cambio al instante
+            rebuildEntireUI(0)
         }
         signatureBox.addView(btnToggleUI)
         aboutCard.addView(signatureBox)
@@ -2673,7 +2748,7 @@ class MainActivity : AppCompatActivity() {
         if (TrackService.isTracking) {
             btnPauseResume?.visibility = View.VISIBLE
             if (TrackService.isPaused) {
-                btnPauseResume?.text = if (isModernHud) "▶" else tr("▶ Reanudar", "▶ Resume")
+                btnPauseResume?.text = tr("▶ Reanudar", "▶ Resume")
                 btnPauseResume?.background = roundedBox("#10B981", 24f)
                 tvPauseBanner?.visibility = View.VISIBLE
                 tvPauseBanner?.text = if (TrackService.isAutoPaused) {
@@ -2682,7 +2757,7 @@ class MainActivity : AppCompatActivity() {
                     tr("⏸ PAUSA (${TrackService.movingResumeSec}/10s)", "⏸ PAUSED (${TrackService.movingResumeSec}/10s)")
                 }
             } else {
-                btnPauseResume?.text = if (isModernHud) "⏸" else tr("⏸ Pausar", "⏸ Pause")
+                btnPauseResume?.text = tr("⏸ Pausa", "⏸ Pause")
                 btnPauseResume?.background = roundedBox("#F59E0B", 24f)
                 tvPauseBanner?.visibility = View.GONE
             }
@@ -2832,6 +2907,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 520).apply { bottomMargin = 10 }
         }
         lockMapTouchScroll(detailMap)
+        applyMapDarkMode(detailMap)
 
         detailMap.overlays.add(createRouteAndMarkersOverlay(
             isMainMap = true,
@@ -2940,10 +3016,10 @@ class MainActivity : AppCompatActivity() {
     private fun createModernSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
         return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
             override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
-                return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); textSize = 14f; setTypeface(null, Typeface.BOLD) }
+                return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); textSize = 15f; setTypeface(null, Typeface.BOLD) }
             }
             override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
-                return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); setBackgroundColor(Color.parseColor("#1E293B")); setPadding(32, 26, 32, 26) }
+                return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); setBackgroundColor(Color.parseColor("#1E293B")); setPadding(32, 28, 32, 28) }
             }
         }
     }
