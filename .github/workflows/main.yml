@@ -25,9 +25,8 @@ jobs:
 
       - name: Lock Persistent Keystore
         run: |
-          if [ ! -f "settings.gradle" ]; then
-            cd */
-          fi
+          PROJ_DIR=$(dirname $(find . -name "settings.gradle" | head -n 1))
+          cd "$PROJ_DIR"
           if [ ! -f "fixed-debug.keystore" ]; then
             keytool -genkey -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RutaCost,O=Alheoc,C=ES"
             git config --global user.name "github-actions[bot]"
@@ -46,11 +45,9 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          if [ -f "settings.gradle" ]; then
-            gradle assembleDebug
-          else
-            cd */ && gradle assembleDebug
-          fi
+          PROJ_DIR=$(dirname $(find . -name "settings.gradle" | head -n 1))
+          cd "$PROJ_DIR"
+          gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
