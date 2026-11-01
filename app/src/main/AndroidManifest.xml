@@ -16,6 +16,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar">
 
+        <!-- Descriptor obligatorio para que el Pixel y el coche detecten la app en Android Auto -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
@@ -38,12 +43,12 @@
 
         <service
             android:name=".RutaCostCarService"
+            android:enabled="true"
             android:exported="true"
-            android:label="RutaCost Auto">
+            android:label="RutaCost">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.IOT" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
             </intent-filter>
         </service>
     </application>
