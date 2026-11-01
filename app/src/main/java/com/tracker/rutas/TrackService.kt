@@ -45,6 +45,7 @@ class TrackService : Service(), LocationListener {
         var maxSpeedPoint: GeoPoint? = null
         var currentGeoPoint: GeoPoint? = null
         val routePoints = mutableListOf<GeoPoint>()
+        val routeSpeeds = mutableListOf<Double>()
         var onUpdate: (() -> Unit)? = null
 
         fun reset() {
@@ -58,6 +59,7 @@ class TrackService : Service(), LocationListener {
             maxSpeedKmh = 0.0
             maxSpeedPoint = null
             routePoints.clear()
+            routeSpeeds.clear()
         }
 
         fun toggleManualPause() {
@@ -155,7 +157,7 @@ class TrackService : Service(), LocationListener {
         }
 
         val rawSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6) else 0.0
-        currentSpeedKmh = if (rawSpeedKsmh < 1.8) 0.0 else rawSpeedKmh
+        currentSpeedKmh = if (rawSpeedKmh < 1.8) 0.0 else rawSpeedKmh
 
         if (!isPaused) {
             if (currentSpeedKmh > maxSpeedKmh) {
@@ -168,11 +170,13 @@ class TrackService : Service(), LocationListener {
                 if (distMeters >= 2.0f) {
                     distanceKm += (distMeters / 1000.0)
                     routePoints.add(pt)
+                    routeSpeeds.add(currentSpeedKmh)
                     if (maxSpeedPoint == null) maxSpeedPoint = pt
                     lastLocation = loc
                 }
             } ?: run {
                 routePoints.add(pt)
+                routeSpeeds.add(currentSpeedKmh)
                 if (maxSpeedPoint == null) maxSpeedPoint = pt
                 lastLocation = loc
             }
