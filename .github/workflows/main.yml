@@ -23,7 +23,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Prepare Android Auto Descriptor & Keystore
+      - name: Prepare Android Auto Resources & Keystore
         run: |
           PROJ_DIR=$(dirname $(find . -name "settings.gradle" | head -n 1))
           cd "$PROJ_DIR"
@@ -31,13 +31,16 @@ jobs:
           mkdir -p app/src/main/res/xml
           printf '<?xml version="1.0" encoding="utf-8"?>\n<automotiveApp>\n    <uses name="template" />\n</automotiveApp>\n' > app/src/main/res/xml/automotive_app_desc.xml
 
+          mkdir -p app/src/main/res/drawable
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="24" android:viewportHeight="24">\n    <path android:fillColor="#0F172A" android:pathData="M0,0h24v24h-24z"/>\n    <path android:fillColor="#38BDF8" android:pathData="M18.92,6.01C18.72,5.42 18.16,5 17.5,5h-11c-0.66,0 -1.21,0.42 -1.42,1.01L3,12v8c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-1h12v1c0,0.55 0.45,1 1,1h1c0.55,0 1,-0.45 1,-1v-8l-2.08,-5.99zM6.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5S5.67,13 6.5,13s1.5,0.67 1.5,1.5S7.33,16 6.5,16zM17.5,16c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5 1.5,0.67 1.5,1.5 -0.67,1.5 -1.5,1.5zM5,11l1.5,-4.5h11L19,11H5z"/>\n</vector>\n' > app/src/main/res/drawable/ic_launcher_car.xml
+
           if [ ! -f "fixed-debug.keystore" ]; then
             keytool -genkey -v -keystore fixed-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RutaCost,O=Alheoc,C=ES"
           fi
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add fixed-debug.keystore app/src/main/res/xml/automotive_app_desc.xml
-          git commit -m "Actualizar descriptor XML limpio de Android Auto [skip ci]" || true
+          git add fixed-debug.keystore app/src/main/res/xml/automotive_app_desc.xml app/src/main/res/drawable/ic_launcher_car.xml
+          git commit -m "Anadir permiso BIND_CAR_APP_SERVICE e icono vectorial [skip ci]" || true
           git push origin HEAD:${{ github.ref_name }} || true
           mkdir -p ~/.android
           cp fixed-debug.keystore ~/.android/debug.keystore
