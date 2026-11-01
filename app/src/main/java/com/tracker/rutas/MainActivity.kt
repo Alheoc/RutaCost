@@ -2,20 +2,26 @@ package com.tracker.rutas
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.Base64
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -31,7 +37,7 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
-import org.osmdroid.views.overlay.Polyline
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -42,9 +48,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewGarageContainer: LinearLayout
     private lateinit var viewAchievementsContainer: LinearLayout
     private lateinit var viewProfileContainer: LinearLayout
+    private lateinit var viewSettingsContainer: LinearLayout
 
     private lateinit var mapView: MapView
-    private lateinit var polyline: Polyline
+    private var mainMapHeatmapMode = false
+    private var savedRoutePoints = listOf<GeoPoint>()
+    private var savedRouteSpeeds = listOf<Double>()
     private var savedRouteMaxPoint: GeoPoint? = null
     private var savedRouteMaxSpeedVal = 0.0
     private var currentUserGeoPoint: GeoPoint? = null
@@ -71,6 +80,11 @@ class MainActivity : AppCompatActivity() {
     private var highlightedTripId = -1L
     private var suppressConsumptionWatcher = false
 
+    private var pendingPhotoCallback: ((String) -> Unit)? = null
+    private val REQ_PICK_PHOTO = 201
+    private val REQ_EXPORT_JSON = 202
+    private val REQ_IMPORT_JSON = 203
+
     private val idleLocationListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             val pt = GeoPoint(loc.latitude, loc.longitude)
@@ -91,25 +105,31 @@ class MainActivity : AppCompatActivity() {
         idleLocationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
         val rootScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#121212"))
+            setBackgroundColor(Color.parseColor("#0B0F19"))
             isFillViewport = true
         }
         val masterLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 20, 24, 48)
+            setPadding(28, 24, 28, 56)
         }
 
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            setPadding(24, 16, 24, 16)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 }
+            background = roundedBox("#161F30", 32f, "#26334D")
+            setPadding(28, 18, 24, 18)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 24 }
         }
-        headerBar.addView(label("RutaCost", 18f, "#00E676", true).apply { setPadding(0, 0, 24, 0) })
+        headerBar.addView(label("🚘 RutaCost", 19f, "#38BDF8", true).apply { setPadding(0, 0, 24, 0) })
         navSpinner = Spinner(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            adapter = createDarkSpinnerAdapter(listOf("📍 Mapa y Ruta en Vivo", "🚗 Mis Coches e Historial", "🏆 Logros y Top 5", "👤 Mi Perfil y Gastos"))
+            adapter = createModernSpinnerAdapter(listOf(
+                "📍 Mapa y Ruta en Vivo",
+                "🚗 Mis Coches e Historial",
+                "🏆 Logros y Top 5",
+                "👤 Mi Perfil y Gastos",
+                "⚙️ Ajustes"
+            ))
         }
         headerBar.addView(navSpinner)
         masterLayout.addView(headerBar)
@@ -118,12 +138,14 @@ class MainActivity : AppCompatActivity() {
         viewGarageContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         viewAchievementsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         viewProfileContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        viewSettingsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
         buildMapSection()
         masterLayout.addView(viewMapContainer)
         masterLayout.addView(viewGarageContainer)
         masterLayout.addView(viewAchievementsContainer)
         masterLayout.addView(viewProfileContainer)
+        masterLayout.addView(viewSettingsContainer)
 
         navSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -131,11 +153,13 @@ class MainActivity : AppCompatActivity() {
                 viewGarageContainer.visibility = if (pos == 1) View.VISIBLE else View.GONE
                 viewAchievementsContainer.visibility = if (pos == 2) View.VISIBLE else View.GONE
                 viewProfileContainer.visibility = if (pos == 3) View.VISIBLE else View.GONE
+                viewSettingsContainer.visibility = if (pos == 4) View.VISIBLE else View.GONE
                 when (pos) {
                     0 -> { refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderRecentHistory() }
                     1 -> renderGarageSection()
                     2 -> renderAchievementsSection()
                     3 -> renderProfileSection()
+                    4 -> renderSettingsSection()
                 }
             }
             override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -147,6 +171,28 @@ class MainActivity : AppCompatActivity() {
         refreshActiveCarSpinner()
         refreshRecentFilterSpinner()
         renderRecentHistory()
+    }
+
+    private fun roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) setStroke(strokeWidthPx, Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = txt
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(txtHex))
+            background = roundedBox(bgHex, 24f)
+            setPadding(28, 18, 28, 18)
+            setOnClickListener { onClick() }
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -166,89 +212,92 @@ class MainActivity : AppCompatActivity() {
         val carBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            setPadding(20, 12, 20, 12)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+            background = roundedBox("#161F30", 26f, "#26334D")
+            setPadding(24, 14, 20, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 }
         }
         activeCarSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        val btnAddCarQuick = Button(this).apply {
-            text = "+ Coche"
-            textSize = 12f
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#29B6F6"))
-            setOnClickListener { showAddCarDialog() }
-        }
-        carBar.addView(label("Coche:", 13f, "#BBBBBB").apply { setPadding(0, 0, 14, 0) })
+        carBar.addView(label("Vehículo:", 13f, "#94A3B8", true).apply { setPadding(0, 0, 12, 0) })
         carBar.addView(activeCarSpinner)
-        carBar.addView(btnAddCarQuick)
+        carBar.addView(modernButton("+ Nuevo", "#38BDF8", "#0B0F19") { showAddCarDialog() })
         viewMapContainer.addView(carBar)
+
+        val mapWrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 28f, "#26334D")
+            setPadding(12, 12, 12, 16)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 }
+        }
 
         mapView = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             controller.setZoom(15.5)
             controller.setCenter(GeoPoint(40.4168, -3.7038))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 640).apply { bottomMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 620).apply { bottomMargin = 12 }
         }
         lockMapTouchScroll(mapView)
 
-        polyline = Polyline().apply {
-            outlinePaint.color = Color.parseColor("#29B6F6")
-            outlinePaint.strokeWidth = 12f
-        }
-        mapView.overlays.add(polyline)
-        mapView.overlays.add(createMapMarkersOverlay(true))
-        viewMapContainer.addView(mapView)
+        mapView.overlays.add(createRouteAndMarkersOverlay(
+            isMainMap = true,
+            getPoints = { if (TrackService.isTracking) TrackService.routePoints else savedRoutePoints },
+            getSpeeds = { if (TrackService.isTracking) TrackService.routeSpeeds else savedRouteSpeeds },
+            isHeatmap = { mainMapHeatmapMode },
+            getMaxPt = { if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint },
+            getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal }
+        ))
+        mapWrapper.addView(mapView)
 
-        viewMapContainer.addView(Button(this).apply {
-            text = "🎯 Centrar en mi ubicación actual"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#263238"))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
-            setOnClickListener {
+        mapWrapper.addView(createInteractiveMapControls(
+            initialHeatmap = mainMapHeatmapMode,
+            onToggleHeatmap = { enabled ->
+                mainMapHeatmapMode = enabled
+                mapView.invalidate()
+            },
+            onCenterUser = {
                 val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
                 if (loc != null) {
                     mapView.controller.setZoom(16.5)
                     mapView.controller.animateTo(loc)
                 } else {
                     startIdleLocationUpdates()
-                    Toast.makeText(this@MainActivity, "Obteniendo señal GPS...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Obteniendo señal GPS...", Toast.LENGTH_SHORT).show()
                 }
             }
-        })
+        ))
+        viewMapContainer.addView(mapWrapper)
 
-        tvPauseBanner = label("", 13f, "#000000", true).apply {
-            setBackgroundColor(Color.parseColor("#FFD54F"))
+        tvPauseBanner = label("", 13f, "#0B0F19", true).apply {
+            background = roundedBox("#F59E0B", 22f)
             gravity = Gravity.CENTER
-            setPadding(16, 12, 16, 12)
+            setPadding(18, 14, 18, 14)
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
         }
         viewMapContainer.addView(tvPauseBanner)
 
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tvSpeed = createMetricCard(row1, "VEL. ACTUAL", "0 km/h", "#29B6F6")
-        tvMaxSpeed = createMetricCard(row1, "VEL. PUNTA", "0 km/h", "#FF5252")
+        tvSpeed = createMetricCard(row1, "VELOCIDAD ACTUAL", "0 km/h", "#38BDF8")
+        tvMaxSpeed = createMetricCard(row1, "VELOCIDAD PUNTA", "0 km/h", "#F43F5E")
         viewMapContainer.addView(row1)
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tvAvgSpeed = createMetricCard(row2, "VEL. MEDIA", "0 km/h", "#FFFFFF")
-        tvDistance = createMetricCard(row2, "DISTANCIA / TIEMPO ACTIVO", "0.00 km (00:00)", "#FFFFFF")
+        tvAvgSpeed = createMetricCard(row2, "VELOCIDAD MEDIA", "0 km/h", "#F8FAFC")
+        tvDistance = createMetricCard(row2, "DISTANCIA Y TIEMPO", "0.00 km (00:00)", "#F8FAFC")
         viewMapContainer.addView(row2)
 
         val inputsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            background = roundedBox("#161F30", 28f, "#26334D")
             setPadding(24, 20, 24, 20)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12; bottomMargin = 16 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10; bottomMargin = 18 }
         }
         val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        etConsumption = createInputField(inputRow, "Consumo (L/100km)", prefs.getString("last_cons", "6.8") ?: "6.8")
-        etFuelPrice = createInputField(inputRow, "Gasolina (€/L)", prefs.getString("last_price", "1.55") ?: "1.55")
+        etConsumption = createInputField(inputRow, "Consumo medio (L/100km)", prefs.getString("last_cons", "6.8") ?: "6.8")
+        etFuelPrice = createInputField(inputRow, "Precio gasolina (€/L)", prefs.getString("last_price", "1.55") ?: "1.55")
         inputsCard.addView(inputRow)
 
-        tvCost = label("Gasto actual: 0.00 € (0.00 L)", 20f, "#00E676", true).apply {
+        tvCost = label("Coste del trayecto: 0.00 € (0.00 L)", 19f, "#10B981", true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 16, 0, 4)
         }
@@ -267,36 +316,27 @@ class MainActivity : AppCompatActivity() {
         etConsumption.addTextChangedListener(watcher)
         etFuelPrice.addTextChangedListener(watcher)
 
-        btnPauseResume = Button(this).apply {
-            text = "⏸ PAUSAR TRAYECTO"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#FFD54F"))
-            setPadding(0, 22, 0, 22)
+        btnPauseResume = modernButton("⏸ Pausar Trayecto", "#F59E0B", "#0B0F19") {
+            TrackService.toggleManualPause()
+            updateLiveUI()
+        }.apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
-            setOnClickListener { TrackService.toggleManualPause(); updateLiveUI() }
         }
         viewMapContainer.addView(btnPauseResume)
 
-        btnStartStop = Button(this).apply {
-            text = "INICIAR RUTA"
+        btnStartStop = modernButton("▶ INICIAR RUTA", "#10B981", "#0B0F19") { toggleTracking() }.apply {
             textSize = 16f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#00E676"))
             setPadding(0, 28, 0, 28)
-            setOnClickListener { toggleTracking() }
         }
         viewMapContainer.addView(btnStartStop)
 
         val filterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 36, 0, 12)
+            setPadding(4, 36, 4, 14)
         }
-        filterRow.addView(label("TRAYECTOS RECIENTES:", 13f, "#AAAAAA", true).apply {
+        filterRow.addView(label("HISTORIAL RECIENTE", 13f, "#94A3B8", true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         recentFilterSpinner = Spinner(this)
@@ -307,29 +347,137 @@ class MainActivity : AppCompatActivity() {
         viewMapContainer.addView(recentHistoryContainer)
     }
 
-    private fun createMapMarkersOverlay(isMainMap: Boolean, customMaxPt: GeoPoint? = null, customMaxSpd: Double = 0.0): Overlay {
+    private fun createInteractiveMapControls(
+        initialHeatmap: Boolean,
+        onToggleHeatmap: (Boolean) -> Unit,
+        onCenterUser: () -> Unit,
+        onCenterRoute: (() -> Unit)? = null
+    ): View {
+        var heatmapActive = initialHeatmap
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(8, 4, 8, 4)
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val btnLocate = modernButton("🎯 Mi ubicación actual", "#1E293B", "#38BDF8") { onCenterUser() }.apply {
+            textSize = 12f
+            setPadding(20, 14, 20, 14)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+        }
+        btnRow.addView(btnLocate)
+
+        if (onCenterRoute != null) {
+            val btnRoute = modernButton("🗺️ Ver tramo", "#1E293B", "#F8FAFC") { onCenterRoute() }.apply {
+                textSize = 12f
+                setPadding(20, 14, 20, 14)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 8 }
+            }
+            btnRow.addView(btnRoute)
+        }
+
+        val legendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBox("#0F172A", 18f, "#1E293B")
+            setPadding(16, 10, 16, 10)
+            visibility = if (heatmapActive) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+        }
+        legendRow.addView(label("Leyenda Calor:  🟢 <50   🟡 50-90   🟠 90-120   🔴 >120 km/h", 11f, "#E2E8F0", true))
+
+        val btnHeat = Button(this).apply {
+            text = if (heatmapActive) "🔥 Calor: ON" else "🌈 Mapa Calor"
+            textSize = 12f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+            background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
+            setPadding(22, 14, 22, 14)
+            setOnClickListener {
+                heatmapActive = !heatmapActive
+                text = if (heatmapActive) "🔥 Calor: ON" else "🌈 Mapa Calor"
+                setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+                background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
+                legendRow.visibility = if (heatmapActive) View.VISIBLE else View.GONE
+                onToggleHeatmap(heatmapActive)
+            }
+        }
+        btnRow.addView(btnHeat)
+
+        box.addView(btnRow)
+        box.addView(legendRow)
+        return box
+    }
+
+    private fun speedToColor(spd: Double): Int {
+        return when {
+            spd < 50.0 -> Color.parseColor("#10B981")
+            spd < 90.0 -> Color.parseColor("#FACC15")
+            spd < 120.0 -> Color.parseColor("#FB923C")
+            else -> Color.parseColor("#F43F5E")
+        }
+    }
+
+    private fun createRouteAndMarkersOverlay(
+        isMainMap: Boolean,
+        getPoints: () -> List<GeoPoint>,
+        getSpeeds: () -> List<Double>,
+        isHeatmap: () -> Boolean,
+        getMaxPt: () -> GeoPoint?,
+        getMaxSpd: () -> Double
+    ): Overlay {
         return object : Overlay() {
-            private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 41, 182, 246); style = Paint.Style.FILL }
+            private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 13f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 56, 189, 248); style = Paint.Style.FILL }
             private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
-            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#007AFF"); style = Paint.Style.FILL }
-            private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF1744"); style = Paint.Style.FILL }
-            private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 20, 20, 20); style = Paint.Style.FILL }
-            private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFD54F"); textSize = 28f; typeface = Typeface.DEFAULT_BOLD }
+            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0284C7"); style = Paint.Style.FILL }
+            private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); style = Paint.Style.FILL }
+            private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 15, 23, 42); style = Paint.Style.FILL }
+            private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); textSize = 28f; typeface = Typeface.DEFAULT_BOLD }
 
             override fun draw(canvas: Canvas?, map: MapView?, shadow: Boolean) {
                 if (shadow || canvas == null || map == null) return
-                if (isMainMap) {
-                    val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
-                    if (loc != null) {
-                        val pt = Point()
-                        map.projection.toPixels(loc, pt)
-                        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 38f, haloPaint)
-                        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 17f, borderPaint)
-                        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 12f, dotPaint)
+                val pts = getPoints()
+                val spds = getSpeeds()
+                val heat = isHeatmap()
+
+                if (pts.size >= 2) {
+                    val p1 = Point()
+                    val p2 = Point()
+                    for (i in 0 until pts.size - 1) {
+                        map.projection.toPixels(pts[i], p1)
+                        map.projection.toPixels(pts[i + 1], p2)
+                        linePaint.color = if (heat) {
+                            val s = if (i + 1 < spds.size) spds[i + 1] else 75.0
+                            speedToColor(s)
+                        } else {
+                            Color.parseColor("#38BDF8")
+                        }
+                        canvas.drawLine(p1.x.toFloat(), p1.y.toFloat(), p2.x.toFloat(), p2.y.toFloat(), linePaint)
                     }
                 }
-                val maxPt = if (!isMainMap) customMaxPt else if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint
-                val maxSpd = if (!isMainMap) customMaxSpd else if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal
+
+                val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
+                if (loc != null && isMainMap) {
+                    val pt = Point()
+                    map.projection.toPixels(loc, pt)
+                    canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 38f, haloPaint)
+                    canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 17f, borderPaint)
+                    canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 12f, dotPaint)
+                }
+
+                val maxPt = getMaxPt()
+                val maxSpd = getMaxSpd()
                 if (maxPt != null && maxSpd > 0.0) {
                     val p = Point()
                     map.projection.toPixels(maxPt, p)
@@ -338,7 +486,7 @@ class MainActivity : AppCompatActivity() {
                     val txt = "📍 Punta: ${String.format("%.0f", maxSpd)} km/h"
                     val tw = textPaint.measureText(txt)
                     val rect = RectF(p.x - tw / 2 - 14f, p.y - 66f, p.x + tw / 2 + 14f, p.y - 24f)
-                    canvas.drawRoundRect(rect, 10f, 10f, textBgPaint)
+                    canvas.drawRoundRect(rect, 12f, 12f, textBgPaint)
                     canvas.drawText(txt, p.x - tw / 2, p.y - 34f, textPaint)
                 }
             }
@@ -350,6 +498,20 @@ class MainActivity : AppCompatActivity() {
     private fun getActiveCarId(): Long = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getLong("active_car_id", -1L)
     private fun setActiveCarId(id: Long) = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putLong("active_car_id", id).apply()
     private fun getTripsArray(): JSONArray = JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("history_json", "[]"))
+
+    private fun decodeBase64Bitmap(b64: String): Bitmap? {
+        if (b64.isEmpty()) return null
+        return try {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Exception) { null }
+    }
+
+    private fun pickCarPhoto(onPicked: (String) -> Unit) {
+        pendingPhotoCallback = onPicked
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        startActivityForResult(Intent.createChooser(intent, "Selecciona foto de tu coche"), REQ_PICK_PHOTO)
+    }
 
     private fun refreshActiveCarSpinner() {
         val cars = getCarsArray()
@@ -365,11 +527,11 @@ class MainActivity : AppCompatActivity() {
             names.add("${c.optString("brand")} ${c.optString("model")} (${String.format("%.1f", est)} L/100)")
         }
         if (names.isEmpty()) {
-            names.add("Sin coche (Pulsa '+ Coche')")
+            names.add("Sin coche (Pulsa '+ Nuevo')")
             ids.add(-1L)
             consumptions.add(6.8)
         }
-        activeCarSpinner.adapter = createDarkSpinnerAdapter(names)
+        activeCarSpinner.adapter = createModernSpinnerAdapter(names)
         activeCarSpinner.setSelection(ids.indexOf(getActiveCarId()).coerceAtLeast(0))
         activeCarSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -395,7 +557,7 @@ class MainActivity : AppCompatActivity() {
             ids.add(c.getLong("id"))
             labels.add("${c.optString("brand")} ${c.optString("model")}")
         }
-        recentFilterSpinner.adapter = createDarkSpinnerAdapter(labels)
+        recentFilterSpinner.adapter = createModernSpinnerAdapter(labels)
         recentFilterSpinner.setSelection(ids.indexOf(recentFilterCarId).coerceAtLeast(0))
         recentFilterSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -407,17 +569,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddCarDialog(onCreated: (() -> Unit)? = null) {
+        var chosenPhotoB64 = ""
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 32, 48, 16) }
         val inputBrand = EditText(this).apply { hint = "Ej. Ford, Audi, Renault..." }
         val inputModel = EditText(this).apply { hint = "Ej. Fiesta ST, A3, Mégane..." }
         val inputCons = EditText(this).apply { setText("6.8"); inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
 
+        val imgPreview = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 240).apply { topMargin = 16; bottomMargin = 8 }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        val btnPhoto = modernButton("📷 Elegir foto de mi coche (Opcional)", "#1E293B", "#38BDF8") {
+            pickCarPhoto { b64 ->
+                chosenPhotoB64 = b64
+                decodeBase64Bitmap(b64)?.let {
+                    imgPreview.setImageBitmap(it)
+                    imgPreview.visibility = View.VISIBLE
+                }
+            }
+        }
+
         layout.addView(TextView(this).apply { text = "Marca del coche:" })
         layout.addView(inputBrand)
-        layout.addView(TextView(this).apply { text = "Modelo:"; setPadding(0, 16, 0, 0) })
+        layout.addView(TextView(this).apply { text = "Modelo:"; setPadding(0, 14, 0, 0) })
         layout.addView(inputModel)
-        layout.addView(TextView(this).apply { text = "Consumo estimado (L/100km):"; setPadding(0, 16, 0, 0) })
+        layout.addView(TextView(this).apply { text = "Consumo estimado (L/100km):"; setPadding(0, 14, 0, 0) })
         layout.addView(inputCons)
+        layout.addView(imgPreview)
+        layout.addView(btnPhoto)
 
         AlertDialog.Builder(this)
             .setTitle("Añadir vehículo en propiedad")
@@ -428,7 +608,13 @@ class MainActivity : AppCompatActivity() {
                 val estCons = parseDoubleSafe(inputCons.text.toString()).takeIf { it > 0.0 } ?: 6.8
                 val newId = System.currentTimeMillis()
                 val arr = getCarsArray()
-                arr.put(JSONObject().apply { put("id", newId); put("brand", brand); put("model", model); put("estConsumption", estCons) })
+                arr.put(JSONObject().apply {
+                    put("id", newId)
+                    put("brand", brand)
+                    put("model", model)
+                    put("estConsumption", estCons)
+                    put("photoBase64", chosenPhotoB64)
+                })
                 saveCarsArray(arr)
                 setActiveCarId(newId)
                 selectedGarageCarId = newId
@@ -442,6 +628,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showEditCarDialog(carIndex: Int, carObj: JSONObject) {
+        var chosenPhotoB64 = carObj.optString("photoBase64", "")
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 32, 48, 16) }
         val inputBrand = EditText(this).apply { setText(carObj.optString("brand", "")) }
         val inputModel = EditText(this).apply { setText(carObj.optString("model", "")) }
@@ -449,12 +636,31 @@ class MainActivity : AppCompatActivity() {
             setText(carObj.optDouble("estConsumption", 6.8).toString())
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
+
+        val imgPreview = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 240).apply { topMargin = 16; bottomMargin = 8 }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            val bmp = decodeBase64Bitmap(chosenPhotoB64)
+            if (bmp != null) { setImageBitmap(bmp); visibility = View.VISIBLE } else visibility = View.GONE
+        }
+        val btnPhoto = modernButton("📷 Cambiar foto del coche", "#1E293B", "#38BDF8") {
+            pickCarPhoto { b64 ->
+                chosenPhotoB64 = b64
+                decodeBase64Bitmap(b64)?.let {
+                    imgPreview.setImageBitmap(it)
+                    imgPreview.visibility = View.VISIBLE
+                }
+            }
+        }
+
         layout.addView(TextView(this).apply { text = "Marca del coche:" })
         layout.addView(inputBrand)
-        layout.addView(TextView(this).apply { text = "Modelo:"; setPadding(0, 16, 0, 0) })
+        layout.addView(TextView(this).apply { text = "Modelo:"; setPadding(0, 14, 0, 0) })
         layout.addView(inputModel)
-        layout.addView(TextView(this).apply { text = "Consumo estimado (L/100km):"; setPadding(0, 16, 0, 0) })
+        layout.addView(TextView(this).apply { text = "Consumo estimado (L/100km):"; setPadding(0, 14, 0, 0) })
         layout.addView(inputCons)
+        layout.addView(imgPreview)
+        layout.addView(btnPhoto)
 
         val carId = carObj.getLong("id")
         AlertDialog.Builder(this)
@@ -464,7 +670,7 @@ class MainActivity : AppCompatActivity() {
                 val newBrand = inputBrand.text.toString().trim().ifEmpty { "Mi" }
                 val newModel = inputModel.text.toString().trim().ifEmpty { "Coche" }
                 val newCons = parseDoubleSafe(inputCons.text.toString()).takeIf { it > 0.0 } ?: 6.8
-                carObj.put("brand", newBrand).put("model", newModel).put("estConsumption", newCons)
+                carObj.put("brand", newBrand).put("model", newModel).put("estConsumption", newCons).put("photoBase64", chosenPhotoB64)
                 val cars = getCarsArray()
                 cars.put(carIndex, carObj)
                 saveCarsArray(cars)
@@ -495,20 +701,15 @@ class MainActivity : AppCompatActivity() {
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
         }
-        topRow.addView(label("MIS COCHES EN PROPIEDAD", 16f, "#FFFFFF", true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-        topRow.addView(Button(this).apply {
-            text = "+ Añadir Coche"
-            setBackgroundColor(Color.parseColor("#00E676"))
-            setTextColor(Color.BLACK)
-            setOnClickListener { showAddCarDialog { renderGarageSection() } }
-        })
+        topRow.addView(label("MIS COCHES EN PROPIEDAD", 16f, "#F8FAFC", true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+        topRow.addView(modernButton("+ Añadir Coche", "#10B981", "#0B0F19") { showAddCarDialog { renderGarageSection() } })
         viewGarageContainer.addView(topRow)
 
         val cars = getCarsArray()
         if (cars.length() == 0) {
-            viewGarageContainer.addView(label("Aún no has registrado ningún coche. Pulsa '+ Añadir Coche'.", 14f, "#888888"))
+            viewGarageContainer.addView(label("Aún no has registrado ningún coche. Pulsa '+ Añadir Coche'.", 14f, "#94A3B8"))
             return
         }
         if (selectedGarageCarId == -1L) selectedGarageCarId = getActiveCarId().takeIf { it != -1L } ?: cars.getJSONObject(0).getLong("id")
@@ -520,45 +721,77 @@ class MainActivity : AppCompatActivity() {
             val brand = c.optString("brand")
             val model = c.optString("model")
             val estCons = c.optDouble("estConsumption", 6.8)
-            var carKm = 0.0; var carCost = 0.0; var carTripsCount = 0
+            val photoB64 = c.optString("photoBase64", "")
+            var carKm = 0.0; var carCost = 0.0; var carLiters = 0.0; var carTripsCount = 0
 
             for (t in 0 until allTrips.length()) {
                 val tr = allTrips.getJSONObject(t)
                 if (tr.optLong("carId", -1L) == cId) {
                     val d = tr.optDouble("distanceKm", 0.0)
-                    carKm += d
-                    carCost += (d / 100.0) * tr.optDouble("consumption", estCons) * tr.optDouble("fuelPrice", 1.55)
+                    val l = (d / 100.0) * tr.optDouble("consumption", estCons)
+                    carKm += d; carLiters += l; carCost += l * tr.optDouble("fuelPrice", 1.55)
                     carTripsCount++
                 }
             }
 
             val isSel = (cId == selectedGarageCarId)
+            val selectAction = {
+                selectedGarageCarId = cId
+                setActiveCarId(cId)
+                renderGarageSection()
+            }
+
             val folderCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBox(if (isSel) "#1E2D4A" else "#161F30", 28f, if (isSel) "#38BDF8" else "#26334D", if (isSel) 4 else 2)
+                setPadding(20, 18, 20, 18)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+                setOnClickListener { selectAction() }
+            }
+
+            // FOTO DEL COCHE CLICKABLE COMO REFERENCIA VISUAL
+            val bmp = decodeBase64Bitmap(photoB64)
+            if (bmp != null) {
+                val imgView = ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(190, 140).apply { rightMargin = 20 }
+                    setOnClickListener { selectAction() }
+                }
+                folderCard.addView(imgView)
+            } else {
+                val placeholder = label("🚘\nFoto", 13f, "#38BDF8", true).apply {
+                    gravity = Gravity.CENTER
+                    background = roundedBox("#0F172A", 20f, "#26334D")
+                    layoutParams = LinearLayout.LayoutParams(170, 130).apply { rightMargin = 20 }
+                    setOnClickListener { showEditCarDialog(i, c) }
+                }
+                folderCard.addView(placeholder)
+            }
+
+            val infoCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor(if (isSel) "#263238" else "#1E1E1E"))
-                setPadding(24, 20, 24, 20)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
-                setOnClickListener { selectedGarageCarId = cId; setActiveCarId(cId); renderGarageSection() }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            head.addView(label("📁 $brand $model ${if (isSel) "(Abierto)" else ""}", 16f, if (isSel) "#00E676" else "#FFFFFF", true).apply {
+            head.addView(label("$brand $model ${if (isSel) "• Activo" else ""}", 16f, if (isSel) "#38BDF8" else "#F8FAFC", true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            head.addView(Button(this).apply {
-                text = "✏️ Editar / Borrar"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#37474F"))
-                setOnClickListener { showEditCarDialog(i, c) }
+            head.addView(modernButton("✏️", "#334155", "#F8FAFC") { showEditCarDialog(i, c) }.apply {
+                setPadding(18, 8, 18, 8)
             })
-            folderCard.addView(head)
-            folderCard.addView(label("Consumo base: ${String.format("%.1f", estCons)} L/100km | $carTripsCount rutas | Total: ${String.format("%.1f", carKm)} km (${String.format("%.2f", carCost)} €)", 13f, "#BBBBBB").apply { setPadding(0, 8, 0, 0) })
+            infoCol.addView(head)
+            infoCol.addView(label("Base: ${String.format("%.1f", estCons)} L/100km • $carTripsCount trayectos", 12f, "#94A3B8").apply { setPadding(0, 6, 0, 2) })
+            infoCol.addView(label("${String.format("%.1f", carKm)} km | ${String.format("%.1f", carLiters)} L | ${String.format("%.2f", carCost)} €", 13f, "#10B981", true))
+
+            folderCard.addView(infoCol)
             viewGarageContainer.addView(folderCard)
         }
 
         val selCar = (0 until cars.length()).map { cars.getJSONObject(it) }.firstOrNull { it.getLong("id") == selectedGarageCarId } ?: cars.getJSONObject(0)
         val selName = "${selCar.optString("brand")} ${selCar.optString("model")}"
-        viewGarageContainer.addView(label("HISTORIAL DE: ${selName.uppercase()}", 14f, "#29B6F6", true).apply { setPadding(0, 28, 0, 12) })
+        viewGarageContainer.addView(label("📂 HISTORIAL DE ${selName.uppercase()}", 14f, "#38BDF8", true).apply { setPadding(4, 24, 4, 12) })
 
         var count = 0
         for (i in 0 until allTrips.length()) {
@@ -569,7 +802,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         highlightedTripId = -1L
-        if (count == 0) viewGarageContainer.addView(label("No hay trayectos registrados en la carpeta de $selName.", 13f, "#777777"))
+        if (count == 0) viewGarageContainer.addView(label("No hay trayectos registrados en la carpeta de $selName.", 13f, "#64748B"))
     }
 
     private val kmTrophiesList = listOf(
@@ -623,8 +856,8 @@ class MainActivity : AppCompatActivity() {
         val cars = getCarsArray()
         val allTrips = getTripsArray()
 
-        viewAchievementsContainer.addView(label("🔥 TOP 5 RÉCORDS DE VELOCIDAD POR COCHE", 16f, "#FF5252", true))
-        viewAchievementsContainer.addView(label("Toca un récord para ir al historial del coche y ver el mapa del tramo:", 12f, "#AAAAAA").apply { setPadding(0, 4, 0, 14) })
+        viewAchievementsContainer.addView(label("🔥 TOP 5 RÉCORDS DE VELOCIDAD POR COCHE", 16f, "#F43F5E", true))
+        viewAchievementsContainer.addView(label("Toca cualquier récord para abrir su carpeta y el mapa de calor del tramo:", 12f, "#94A3B8").apply { setPadding(0, 4, 0, 14) })
 
         val bestTripPerCar = mutableMapOf<Long, Pair<Int, JSONObject>>()
         for (i in 0 until allTrips.length()) {
@@ -637,7 +870,7 @@ class MainActivity : AppCompatActivity() {
 
         val topRecords = bestTripPerCar.values.sortedByDescending { it.second.optDouble("maxSpeedKmh", 0.0) }.take(5)
         if (topRecords.isEmpty()) {
-            viewAchievementsContainer.addView(label("Aún no hay récords registrados.", 13f, "#777777").apply { setPadding(0, 0, 0, 20) })
+            viewAchievementsContainer.addView(label("Aún no hay récords registrados.", 13f, "#64748B").apply { setPadding(0, 0, 0, 20) })
         } else {
             topRecords.forEachIndexed { idx, pair ->
                 val tripIdx = pair.first
@@ -645,9 +878,9 @@ class MainActivity : AppCompatActivity() {
                 val recCard = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundColor(Color.parseColor("#1E1E1E"))
+                    background = roundedBox("#161F30", 26f, "#26334D")
                     setPadding(24, 18, 24, 18)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
                     setOnClickListener {
                         selectedGarageCarId = trip.optLong("carId", -1L)
                         highlightedTripId = trip.optLong("id", -1L)
@@ -655,17 +888,17 @@ class MainActivity : AppCompatActivity() {
                         showTripMapAndEditDialog(tripIdx, trip) { renderGarageSection() }
                     }
                 }
-                recCard.addView(label("#${idx + 1}", 18f, "#FFD54F", true).apply { setPadding(0, 0, 24, 0) })
+                recCard.addView(label("#${idx + 1}", 19f, "#FBBF24", true).apply { setPadding(0, 0, 24, 0) })
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-                col.addView(label("${trip.optString("carName", "Coche")} — ${String.format("%.0f", trip.optDouble("maxSpeedKmh", 0.0))} km/h", 15f, "#FFFFFF", true))
-                col.addView(label("${trip.optString("date")} | ${String.format("%.2f", trip.optDouble("distanceKm", 0.0))} km  [Ver mapa y tramo ->]", 12f, "#29B6F6"))
+                col.addView(label("${trip.optString("carName", "Coche")} — ${String.format("%.0f", trip.optDouble("maxSpeedKmh", 0.0))} km/h", 15f, "#F8FAFC", true))
+                col.addView(label("${trip.optString("date")} • ${String.format("%.2f", trip.optDouble("distanceKm", 0.0))} km  [Ver mapa ->]", 12f, "#38BDF8"))
                 recCard.addView(col)
                 viewAchievementsContainer.addView(recCard)
             }
         }
 
         if (cars.length() == 0) return
-        viewAchievementsContainer.addView(label("SELECCIONA COCHE PARA VER SUS TROFEOS:", 12f, "#AAAAAA", true).apply { setPadding(0, 24, 0, 8) })
+        viewAchievementsContainer.addView(label("SELECCIONA VEHÍCULO PARA VER SUS TROFEOS:", 12f, "#94A3B8", true).apply { setPadding(0, 24, 0, 8) })
 
         val carNames = mutableListOf<String>()
         val carIds = mutableListOf<Long>()
@@ -679,8 +912,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val achSpinner = Spinner(this).apply {
-            adapter = createDarkSpinnerAdapter(carNames)
+            adapter = createModernSpinnerAdapter(carNames)
             setSelection(carIds.indexOf(selectedAchievementCarId).coerceAtLeast(0))
+            background = roundedBox("#161F30", 22f, "#26334D")
+            setPadding(20, 12, 20, 12)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 20 }
         }
         val trophiesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -711,14 +946,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        container.addView(label("🛣️ TROFEOS DE DISTANCIA (10-1000 km por trayecto | 10k-100k acumulados)", 14f, "#00E676", true).apply { setPadding(0, 8, 0, 12) })
+        container.addView(label("🛣️ TROFEOS DE DISTANCIA (10-1000 km por trayecto | 10k-100k acumulados)", 14f, "#10B981", true).apply { setPadding(0, 8, 0, 12) })
         for ((target, title, isCum) in kmTrophiesList) {
             val cur = if (isCum) totalCumKm else maxSingleKm
             val mode = if (isCum) "Acumulado" else "En un trayecto"
             container.addView(createTrophyCard("${String.format("%.0f", target)} km — $title", "${String.format("%.1f", cur)} / ${String.format("%.0f", target)} km ($mode)", cur >= target))
         }
 
-        container.addView(label("⚡ TROFEOS DE VELOCIDAD PUNTA (Por coche)", 14f, "#29B6F6", true).apply { setPadding(0, 24, 0, 12) })
+        container.addView(label("⚡ TROFEOS DE VELOCIDAD PUNTA (Por coche)", 14f, "#38BDF8", true).apply { setPadding(0, 24, 0, 12) })
         for ((target, title) in speedTrophiesList) {
             container.addView(createTrophyCard("${String.format("%.0f", target)} km/h — $title", "Punta: ${String.format("%.0f", maxCarSpd)} / ${String.format("%.0f", target)} km/h", maxCarSpd >= target))
         }
@@ -728,14 +963,14 @@ class MainActivity : AppCompatActivity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor(if (unlocked) "#1B2E22" else "#1A1A1A"))
+            background = roundedBox(if (unlocked) "#132A26" else "#161F30", 24f, if (unlocked) "#10B981" else "#26334D")
             setPadding(22, 16, 22, 16)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
         }
         card.addView(label(if (unlocked) "🏆" else "🔒", 22f, "#FFFFFF").apply { setPadding(0, 0, 20, 0) })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        col.addView(label(titleText, 14f, if (unlocked) "#FFD54F" else "#888888", true))
-        col.addView(label(if (unlocked) "¡DESBLOQUEADO! ($subText)" else subText, 12f, if (unlocked) "#00E676" else "#666666"))
+        col.addView(label(titleText, 14f, if (unlocked) "#FBBF24" else "#94A3B8", true))
+        col.addView(label(if (unlocked) "¡DESBLOQUEADO! ($subText)" else subText, 12f, if (unlocked) "#10B981" else "#64748B"))
         card.addView(col)
         return card
     }
@@ -755,31 +990,31 @@ class MainActivity : AppCompatActivity() {
             if (s > maxSpdUser) { maxSpdUser = s; maxSpdCar = tr.optString("carName", "Coche") }
         }
 
-        viewProfileContainer.addView(label("👤 RESUMEN DE CONDUCTOR", 16f, "#FFFFFF", true).apply { setPadding(0, 4, 0, 14) })
+        viewProfileContainer.addView(label("👤 RESUMEN DE CONDUCTOR", 16f, "#F8FAFC", true).apply { setPadding(0, 4, 0, 14) })
         val rowA = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        createMetricCard(rowA, "KM TOTALES APP", "${String.format("%.2f", totalKm)} km", "#29B6F6")
-        createMetricCard(rowA, "RÉCORD PERSONAL", "${String.format("%.0f", maxSpdUser)} km/h ($maxSpdCar)", "#FF5252")
+        createMetricCard(rowA, "KM TOTALES APP", "${String.format("%.2f", totalKm)} km", "#38BDF8")
+        createMetricCard(rowA, "RÉCORD PERSONAL", "${String.format("%.0f", maxSpdUser)} km/h ($maxSpdCar)", "#F43F5E")
         viewProfileContainer.addView(rowA)
 
         val rowB = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        createMetricCard(rowB, "COCHES EN GARAJE", "${cars.length()} vehículos", "#FFFFFF")
-        createMetricCard(rowB, "GASTO HISTÓRICO TOTAL", "${String.format("%.2f", totalCost)} € (${String.format("%.1f", totalLiters)} L)", "#00E676")
+        createMetricCard(rowB, "COCHES EN GARAJE", "${cars.length()} vehículos", "#F8FAFC")
+        createMetricCard(rowB, "GASTO Y CONSUMO TOTAL", "${String.format("%.2f", totalCost)} € (${String.format("%.1f", totalLiters)} L)", "#10B981")
         viewProfileContainer.addView(rowB)
 
         val monthCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            background = roundedBox("#161F30", 28f, "#26334D")
             setPadding(24, 24, 24, 24)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 24; bottomMargin = 20 }
         }
-        monthCard.addView(label("📅 CONTROL DE GASTO MENSUAL (Año -> Mes)", 14f, "#FFD54F", true).apply { setPadding(0, 0, 0, 12) })
+        monthCard.addView(label("📅 CONTROL DE GASTO MENSUAL (Año → Mes)", 14f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
 
         val filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val yearSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 12 } }
         val monthSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         filterRow.addView(yearSpinner); filterRow.addView(monthSpinner)
 
-        val tvMonthSummary = label("", 15f, "#FFFFFF").apply { setPadding(0, 18, 0, 4) }
+        val tvMonthSummary = label("", 14f, "#F8FAFC").apply { setPadding(0, 18, 0, 4) }
         val yearsList = listOf("2026", "2027", "2028", "2029", "2030")
         val allMonthsEs = listOf(
             "01" to "Enero", "02" to "Febrero", "03" to "Marzo", "04" to "Abril", "05" to "Mayo", "06" to "Junio",
@@ -800,19 +1035,19 @@ class MainActivity : AppCompatActivity() {
                     mKm += d; mLit += l; mCost += l * tr.optDouble("fuelPrice", 0.0); mCnt++
                 }
             }
-            tvMonthSummary.text = "• Trayectos ($key): $mCnt\n• Distancia: ${String.format("%.2f", mKm)} km\n• Combustible: ${String.format("%.2f", mLit)} L\n• Gasto del mes: ${String.format("%.2f", mCost)} €"
+            tvMonthSummary.text = "• Trayectos realizados ($key): $mCnt\n• Distancia del mes: ${String.format("%.2f", mKm)} km\n• Combustible consumido: ${String.format("%.2f", mLit)} L\n• Gasto total del mes: ${String.format("%.2f", mCost)} €"
         }
 
         val nowY = SimpleDateFormat("yyyy", Locale.getDefault()).format(Date())
         val nowM = SimpleDateFormat("MM", Locale.getDefault()).format(Date())
-        yearSpinner.adapter = createDarkSpinnerAdapter(yearsList)
+        yearSpinner.adapter = createModernSpinnerAdapter(yearsList)
         yearSpinner.setSelection(yearsList.indexOf(nowY).coerceAtLeast(0))
 
         yearSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 val y = yearsList[pos]
                 activeMonthPairs = if (y == "2026") allMonthsEs.subList(9, 12) else allMonthsEs
-                monthSpinner.adapter = createDarkSpinnerAdapter(activeMonthPairs.map { it.second })
+                monthSpinner.adapter = createModernSpinnerAdapter(activeMonthPairs.map { it.second })
                 val idx = activeMonthPairs.indexOfFirst { it.first == nowM }.coerceAtLeast(0)
                 monthSpinner.setSelection(idx)
                 updateMonthStats(y, activeMonthPairs[idx].first)
@@ -830,31 +1065,165 @@ class MainActivity : AppCompatActivity() {
         monthCard.addView(filterRow); monthCard.addView(tvMonthSummary)
         viewProfileContainer.addView(monthCard)
 
-        viewProfileContainer.addView(label("🚗 RESUMEN POR VEHÍCULO", 13f, "#AAAAAA", true).apply { setPadding(0, 8, 0, 12) })
+        viewProfileContainer.addView(label("🚗 RESUMEN POR VEHÍCULO", 13f, "#94A3B8", true).apply { setPadding(0, 8, 0, 12) })
         for (i in 0 until cars.length()) {
             val c = cars.getJSONObject(i)
             val cId = c.getLong("id")
-            var cKm = 0.0; var cCost = 0.0; var cMax = 0.0
+            var cKm = 0.0; var cCost = 0.0; var cLit = 0.0; var cMax = 0.0
             for (t in 0 until allTrips.length()) {
                 val tr = allTrips.getJSONObject(t)
                 if (tr.optLong("carId", -1L) == cId) {
                     val d = tr.optDouble("distanceKm", 0.0)
                     val s = tr.optDouble("maxSpeedKmh", 0.0)
-                    cKm += d; cCost += (d / 100.0) * tr.optDouble("consumption", 0.0) * tr.optDouble("fuelPrice", 0.0)
+                    val l = (d / 100.0) * tr.optDouble("consumption", 0.0)
+                    cKm += d; cLit += l; cCost += l * tr.optDouble("fuelPrice", 0.0)
                     if (s > cMax) cMax = s
                 }
             }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#1E1E1E"))
+                background = roundedBox("#161F30", 24f, "#26334D")
                 setPadding(22, 16, 22, 16)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
             }
-            card.addView(label("${c.optString("brand")} ${c.optString("model")}", 15f, "#FFFFFF", true))
-            card.addView(label("Recorrido: ${String.format("%.1f", cKm)} km | Punta: ${String.format("%.0f", cMax)} km/h | Gastado: ${String.format("%.2f", cCost)} €", 13f, "#00E676"))
+            card.addView(label("${c.optString("brand")} ${c.optString("model")}", 15f, "#F8FAFC", true))
+            card.addView(label("Recorrido: ${String.format("%.1f", cKm)} km • Consumido: ${String.format("%.1f", cLit)} L • Punta: ${String.format("%.0f", cMax)} km/h • Total: ${String.format("%.2f", cCost)} €", 13f, "#10B981"))
             viewProfileContainer.addView(card)
         }
     }
+
+    // ==================== SECCIÓN DE AJUSTES (IMPORT/EXPORT, IDIOMA Y ACERCA DE) ====================
+
+    private fun buildBackupJsonString(): String {
+        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+        return JSONObject().apply {
+            put("app", "RutaCost")
+            put("version", 2026)
+            put("cars", JSONArray(prefs.getString("cars_json", "[]")))
+            put("trips", JSONArray(prefs.getString("history_json", "[]")))
+            put("activeCarId", prefs.getLong("active_car_id", -1L))
+        }.toString(2)
+    }
+
+    private fun restoreFromBackupJsonString(jsonStr: String): Boolean {
+        return try {
+            val root = JSONObject(jsonStr)
+            val cars = root.optJSONArray("cars") ?: JSONArray()
+            val trips = root.optJSONArray("trips") ?: JSONArray()
+            val activeId = root.optLong("activeCarId", -1L)
+            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit()
+                .putString("cars_json", cars.toString())
+                .putString("history_json", trips.toString())
+                .putLong("active_car_id", activeId)
+                .apply()
+            refreshActiveCarSpinner()
+            refreshRecentFilterSpinner()
+            Toast.makeText(this, "✅ Datos importados: ${cars.length()} coches y ${trips.length()} rutas", Toast.LENGTH_LONG).show()
+            true
+        } catch (e: Exception) {
+            Toast.makeText(this, "❌ Archivo de copia no válido", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    private fun renderSettingsSection() {
+        viewSettingsContainer.removeAllViews()
+        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+
+        // 1. COPIA DE SEGURIDAD (EXPORTAR / IMPORTAR)
+        val backupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 28f, "#26334D")
+            setPadding(24, 24, 24, 24)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+        }
+        backupCard.addView(label("💾 COPIA DE SEGURIDAD (IMPORTAR / EXPORTAR)", 15f, "#38BDF8", true))
+        backupCard.addView(label("Guarda todos tus coches (con sus fotos), historial de rutas, mapas de calor y trofeos en un archivo para no perderlos nunca al reinstalar o cambiar de móvil.", 13f, "#94A3B8").apply { setPadding(0, 8, 0, 16) })
+
+        val btnExpFile = modernButton("📤 Exportar Guardado en Archivo (.json)", "#10B981", "#0B0F19") {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "RutaCost_Backup_${SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())}.json")
+            }
+            startActivityForResult(intent, REQ_EXPORT_JSON)
+        }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 } }
+
+        val btnImpFile = modernButton("📥 Importar Guardado desde Archivo (.json)", "#38BDF8", "#0B0F19") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(intent, REQ_IMPORT_JSON)
+        }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 } }
+
+        val btnClipBackup = modernButton("📋 Copiar / Pegar Código de Guardado", "#334155", "#F8FAFC") {
+            val input = EditText(this).apply {
+                hint = "Pega aquí tu JSON para restaurar..."
+                maxLines = 6
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Copia rápida por Portapapeles")
+                .setView(input)
+                .setPositiveButton("Importar texto pegado") { _, _ ->
+                    restoreFromBackupJsonString(input.text.toString())
+                }
+                .setNeutralButton("Copiar mi copia actual") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("RutaCostBackup", buildBackupJsonString()))
+                    Toast.makeText(this, "✅ Copia de seguridad copiada al portapapeles", Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton("Cerrar", null)
+                .show()
+        }
+
+        backupCard.addView(btnExpFile)
+        backupCard.addView(btnImpFile)
+        backupCard.addView(btnClipBackup)
+        viewSettingsContainer.addView(backupCard)
+
+        // 2. SELECTOR DE IDIOMA
+        val langCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 28f, "#26334D")
+            setPadding(24, 22, 24, 22)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+        }
+        langCard.addView(label("🌐 IDIOMA DE LA APLICACIÓN", 15f, "#FBBF24", true))
+        langCard.addView(label("Selecciona el idioma de la interfaz (preparado para expansión multi-idioma):", 12f, "#94A3B8").apply { setPadding(0, 6, 0, 12) })
+        val langs = listOf("🇪🇸 Español (Predeterminado)", "🇬🇧 English (Próximamente)", "🇫🇷 Français (Próximamente)", "🇩🇪 Deutsch (Próximamente)")
+        val langSpinner = Spinner(this).apply {
+            adapter = createModernSpinnerAdapter(langs)
+            setSelection(prefs.getInt("app_lang_idx", 0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    prefs.edit().putInt("app_lang_idx", pos).apply()
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+        langCard.addView(langSpinner)
+        viewSettingsContainer.addView(langCard)
+
+        // 3. ACERCA DE RUTACOST
+        val aboutCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 28f, "#26334D")
+            setPadding(24, 24, 24, 24)
+        }
+        aboutCard.addView(label("ℹ️ ACERCA DE RUTACOST (Edición 2026)", 15f, "#10B981", true))
+        aboutCard.addView(label(
+            "RutaCost es un asistente de telemetría GPS y control de costes de combustible diseñado para funcionar en segundo plano junto a tus navegadores habituales (Waze, Google Maps).\n\n" +
+            "• Telemetría GPS precisa: Registra velocidad en tiempo real, media, distancia y marca el punto exacto de velocidad punta alcanzada.\n" +
+            "• Mapa de Calor: Analiza visualmente en qué zonas del tramo has ido más rápido o más lento.\n" +
+            "• Auto-Pausa Inteligente: Pausa el cronómetro tras 3 minutos detenido y reanuda al detectar 10 segundos de marcha continua.\n" +
+            "• Garaje y Trofeos: Carpetas individuales por vehículo con foto, récords Top 5 y control mensual de gasto.",
+            13f, "#E2E8F0"
+        ).apply { setPadding(0, 10, 0, 0) })
+        viewSettingsContainer.addView(aboutCard)
+    }
+
+    // ==================== GRABACIÓN Y TARJETAS DE HISTORIAL ====================
 
     private fun toggleTracking() {
         if (!TrackService.isTracking) {
@@ -864,7 +1233,10 @@ class MainActivity : AppCompatActivity() {
                 showAddCarDialog()
                 return
             }
-            savedRouteMaxPoint = null; savedRouteMaxSpeedVal = 0.0
+            savedRoutePoints = emptyList()
+            savedRouteSpeeds = emptyList()
+            savedRouteMaxPoint = null
+            savedRouteMaxSpeedVal = 0.0
             val intent = Intent(this, TrackService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
             updateButtonState(true)
@@ -885,14 +1257,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateButtonState(tracking: Boolean) {
         if (tracking) {
-            btnStartStop.text = "FINALIZAR Y GUARDAR TRAYECTO"
-            btnStartStop.setBackgroundColor(Color.parseColor("#FF5252"))
+            btnStartStop.text = "⏹ FINALIZAR Y GUARDAR TRAYECTO"
+            btnStartStop.background = roundedBox("#F43F5E", 24f)
             btnStartStop.setTextColor(Color.WHITE)
             btnPauseResume.visibility = View.VISIBLE
         } else {
-            btnStartStop.text = "INICIAR RUTA"
-            btnStartStop.setBackgroundColor(Color.parseColor("#00E676"))
-            btnStartStop.setTextColor(Color.BLACK)
+            btnStartStop.text = "▶ INICIAR RUTA"
+            btnStartStop.background = roundedBox("#10B981", 24f)
+            btnStartStop.setTextColor(Color.parseColor("#0B0F19"))
             btnPauseResume.visibility = View.GONE
             tvPauseBanner.visibility = View.GONE
         }
@@ -910,13 +1282,13 @@ class MainActivity : AppCompatActivity() {
         tvMaxSpeed.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
         tvAvgSpeed.text = "${String.format("%.1f", avg)} km/h"
         tvDistance.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
-        tvCost.text = "Gasto: ${String.format("%.2f", lit * price)} € (${String.format("%.2f", lit)} L)"
+        tvCost.text = "Coste: ${String.format("%.2f", lit * price)} € (${String.format("%.2f", lit)} L)"
 
         if (TrackService.isTracking) {
             btnPauseResume.visibility = View.VISIBLE
             if (TrackService.isPaused) {
-                btnPauseResume.text = "▶ REANUDAR TRAYECTO"
-                btnPauseResume.setBackgroundColor(Color.parseColor("#00E676"))
+                btnPauseResume.text = "▶ Reanudar Trayecto"
+                btnPauseResume.background = roundedBox("#10B981", 24f)
                 tvPauseBanner.visibility = View.VISIBLE
                 tvPauseBanner.text = if (TrackService.isAutoPaused) {
                     "⏸ AUTO-PAUSA (+3 min parado). Se reanuda al moverte 10 s (${TrackService.movingResumeSec}/10 s)"
@@ -924,15 +1296,14 @@ class MainActivity : AppCompatActivity() {
                     "⏸ PAUSA MANUAL (O muévete 10 s para reanudar: ${TrackService.movingResumeSec}/10 s)"
                 }
             } else {
-                btnPauseResume.text = "⏸ PAUSAR TRAYECTO"
-                btnPauseResume.setBackgroundColor(Color.parseColor("#FFD54F"))
+                btnPauseResume.text = "⏸ Pausar Trayecto"
+                btnPauseResume.background = roundedBox("#F59E0B", 24f)
                 tvPauseBanner.visibility = View.GONE
             }
         }
 
         TrackService.currentGeoPoint?.let { currentUserGeoPoint = it }
         if (TrackService.isTracking && TrackService.routePoints.isNotEmpty()) {
-            polyline.setPoints(ArrayList(TrackService.routePoints))
             mapView.controller.setCenter(TrackService.routePoints.last())
         }
         mapView.invalidate()
@@ -971,7 +1342,11 @@ class MainActivity : AppCompatActivity() {
             put("fuelPrice", price)
             if (maxPt != null) { put("maxSpeedLat", maxPt.latitude); put("maxSpeedLon", maxPt.longitude) }
             val pts = JSONArray()
-            for (pt in TrackService.routePoints) pts.put(JSONArray().put(pt.latitude).put(pt.longitude))
+            for (i in TrackService.routePoints.indices) {
+                val pt = TrackService.routePoints[i]
+                val spd = if (i < TrackService.routeSpeeds.size) TrackService.routeSpeeds[i] else avg
+                pts.put(JSONArray().put(pt.latitude).put(pt.longitude).put(spd))
+            }
             put("points", pts)
         }
 
@@ -994,7 +1369,7 @@ class MainActivity : AppCompatActivity() {
                 recentHistoryContainer.addView(createTripHistoryCard(i, item, false) { renderRecentHistory() })
             }
         }
-        if (count == 0) recentHistoryContainer.addView(label("No hay trayectos para este filtro.", 13f, "#666666"))
+        if (count == 0) recentHistoryContainer.addView(label("No hay trayectos registrados para este filtro.", 13f, "#64748B"))
     }
 
     private fun createTripHistoryCard(index: Int, item: JSONObject, isHighlighted: Boolean, onChanged: () -> Unit): View {
@@ -1007,7 +1382,7 @@ class MainActivity : AppCompatActivity() {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(if (isHighlighted) "#2E3B2F" else "#1E1E1E"))
+            background = roundedBox(if (isHighlighted) "#1E2D4A" else "#161F30", 26f, if (isHighlighted) "#38BDF8" else "#26334D")
             setPadding(24, 20, 24, 20)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
             setOnClickListener {
@@ -1015,33 +1390,37 @@ class MainActivity : AppCompatActivity() {
                 showTripMapAndEditDialog(index, item, onChanged)
             }
         }
-        card.addView(label("🚗 ${item.optString("carName", "Coche")}  |  ${item.optString("date")}  —  ${String.format("%.2f", dist)} km", 14f, "#FFFFFF", true))
-        card.addView(label("Media: ${String.format("%.1f", avgSpd)} km/h | 📍 Punta: ${String.format("%.0f", maxSpd)} km/h", 13f, "#29B6F6").apply { setPadding(0, 4, 0, 4) })
-        card.addView(label("Total: ${String.format("%.2f", lit * price)} € (${String.format("%.2f", lit)} L a ${String.format("%.1f", cons)} L/100km)  [Ver Mapa]", 13f, "#00E676"))
+        card.addView(label("🚗 ${item.optString("carName", "Coche")}  •  ${item.optString("date")}  —  ${String.format("%.2f", dist)} km", 14f, "#F8FAFC", true))
+        card.addView(label("Media: ${String.format("%.1f", avgSpd)} km/h  |  📍 Punta: ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
+        card.addView(label("⛽ Consumido: ${String.format("%.2f", lit)} L (${String.format("%.1f", cons)} L/100km)  •  Coste: ${String.format("%.2f", lit * price)} €   [Ver Mapa]", 13f, "#10B981", true))
         return card
     }
 
-    private fun extractGeoPointsAndMaxPoint(tripJson: JSONObject): Pair<List<GeoPoint>, GeoPoint?> {
+    private fun extractRouteData(tripJson: JSONObject): Triple<List<GeoPoint>, List<Double>, GeoPoint?> {
         val ptsArray = tripJson.optJSONArray("points")
-        val list = mutableListOf<GeoPoint>()
+        val pts = mutableListOf<GeoPoint>()
+        val spds = mutableListOf<Double>()
+        val fallbackSpd = tripJson.optDouble("avgSpeedKmh", 70.0)
         if (ptsArray != null) {
             for (i in 0 until ptsArray.length()) {
                 val p = ptsArray.getJSONArray(i)
-                list.add(GeoPoint(p.getDouble(0), p.getDouble(1)))
+                pts.add(GeoPoint(p.getDouble(0), p.getDouble(1)))
+                spds.add(if (p.length() >= 3) p.optDouble(2, fallbackSpd) else fallbackSpd)
             }
         }
         val maxPt = if (tripJson.has("maxSpeedLat") && tripJson.has("maxSpeedLon")) {
             GeoPoint(tripJson.getDouble("maxSpeedLat"), tripJson.getDouble("maxSpeedLon"))
-        } else list.lastOrNull()
-        return list to maxPt
+        } else pts.lastOrNull()
+        return Triple(pts, spds, maxPt)
     }
 
     private fun drawSavedRouteOnMainMap(tripJson: JSONObject) {
-        val (pts, maxPt) = extractGeoPointsAndMaxPoint(tripJson)
+        val (pts, spds, maxPt) = extractRouteData(tripJson)
+        savedRoutePoints = pts
+        savedRouteSpeeds = spds
         savedRouteMaxPoint = maxPt
         savedRouteMaxSpeedVal = tripJson.optDouble("maxSpeedKmh", 0.0)
         if (pts.isNotEmpty()) {
-            polyline.setPoints(pts)
             mapView.controller.setZoom(15.5)
             mapView.controller.setCenter(maxPt ?: pts.first())
             mapView.invalidate()
@@ -1049,38 +1428,68 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTripMapAndEditDialog(index: Int, tripJson: JSONObject, onChanged: () -> Unit) {
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#181818")) }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 24, 32, 16) }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0F19")) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 16) }
 
-        val (geoPoints, maxPt) = extractGeoPointsAndMaxPoint(tripJson)
+        val (geoPoints, routeSpds, maxPt) = extractRouteData(tripJson)
         val maxSpd = tripJson.optDouble("maxSpeedKmh", 0.0)
         val avgSpd = tripJson.optDouble("avgSpeedKmh", 0.0)
         val dist = tripJson.optDouble("distanceKm", 0.0)
+        val cons = tripJson.optDouble("consumption", 6.8)
+        val price = tripJson.optDouble("fuelPrice", 1.55)
+        val lit = (dist / 100.0) * cons
+        var dialogHeatmap = true
 
         val detailMap = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             controller.setZoom(15.5)
             controller.setCenter(maxPt ?: geoPoints.firstOrNull() ?: GeoPoint(40.4168, -3.7038))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 580).apply { bottomMargin = 14 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 560).apply { bottomMargin = 10 }
         }
         lockMapTouchScroll(detailMap)
 
-        val detailPoly = Polyline().apply {
-            outlinePaint.color = Color.parseColor("#29B6F6")
-            outlinePaint.strokeWidth = 12f
-            if (geoPoints.isNotEmpty()) setPoints(geoPoints)
-        }
-        detailMap.overlays.add(detailPoly)
-        detailMap.overlays.add(createMapMarkersOverlay(false, maxPt, maxSpd))
+        detailMap.overlays.add(createRouteAndMarkersOverlay(
+            isMainMap = true,
+            getPoints = { geoPoints },
+            getSpeeds = { routeSpds },
+            isHeatmap = { dialogHeatmap },
+            getMaxPt = { maxPt },
+            getMaxSpd = { maxSpd }
+        ))
         box.addView(detailMap)
 
-        box.addView(label("Distancia: ${String.format("%.2f", dist)} km  |  Media: ${String.format("%.1f", avgSpd)} km/h  |  🔴 Punta: ${String.format("%.0f", maxSpd)} km/h", 13f, "#FFFFFF", true).apply { setPadding(0, 4, 0, 18) })
-        box.addView(label("⚙️ Ajustar consumo o precio de gasolina (Secundario):", 12f, "#AAAAAA", true).apply { setPadding(0, 4, 0, 8) })
+        box.addView(createInteractiveMapControls(
+            initialHeatmap = dialogHeatmap,
+            onToggleHeatmap = { enabled ->
+                dialogHeatmap = enabled
+                detailMap.invalidate()
+            },
+            onCenterUser = {
+                val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
+                if (loc != null) {
+                    detailMap.controller.setZoom(16.5)
+                    detailMap.controller.animateTo(loc)
+                } else {
+                    startIdleLocationUpdates()
+                    Toast.makeText(this, "Obteniendo señal GPS...", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCenterRoute = {
+                val target = maxPt ?: geoPoints.firstOrNull()
+                if (target != null) {
+                    detailMap.controller.setZoom(15.5)
+                    detailMap.controller.animateTo(target)
+                }
+            }
+        ))
+
+        box.addView(label("📏 ${String.format("%.2f", dist)} km  •  ⚡ Media: ${String.format("%.1f", avgSpd)} km/h  •  🔴 Punta: ${String.format("%.0f", maxSpd)} km/h\n⛽ Consumido: ${String.format("%.2f", lit)} L  •  💶 Coste: ${String.format("%.2f", lit * price)} €", 13f, "#F8FAFC", true).apply { setPadding(4, 14, 4, 16) })
+        box.addView(label("⚙️ Ajustar consumo o precio de gasolina (Secundario):", 12f, "#94A3B8", true).apply { setPadding(4, 4, 4, 8) })
 
         val editRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val inputCons = createInputField(editRow, "Consumo (L/100km)", tripJson.optDouble("consumption", 6.8).toString())
-        val inputPrice = createInputField(editRow, "Gasolina (€/L)", tripJson.optDouble("fuelPrice", 1.55).toString())
+        val inputCons = createInputField(editRow, "Consumo (L/100km)", cons.toString())
+        val inputPrice = createInputField(editRow, "Gasolina (€/L)", price.toString())
         box.addView(editRow)
         scroll.addView(box)
 
@@ -1106,6 +1515,51 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK || data == null) return
+        val uri: Uri = data.data ?: return
+
+        when (requestCode) {
+            REQ_PICK_PHOTO -> {
+                try {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        val raw = BitmapFactory.decodeStream(stream)
+                        if (raw != null) {
+                            val scaled = Bitmap.createScaledBitmap(raw, 260, 180, true)
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                            pendingPhotoCallback?.invoke(b64)
+                        }
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this, "No se pudo cargar la imagen", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_EXPORT_JSON -> {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(buildBackupJsonString().toByteArray(Charsets.UTF_8))
+                    }
+                    Toast.makeText(this, "✅ Copia de seguridad exportada con éxito", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Error al guardar el archivo", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_IMPORT_JSON -> {
+                try {
+                    contentResolver.openInputStream(uri)?.use { inp ->
+                        val content = inp.bufferedReader(Charsets.UTF_8).readText()
+                        restoreFromBackupJsonString(content)
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Error al leer el archivo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun label(txt: String, size: Float, hex: String, bold: Boolean = false): TextView {
         return TextView(this).apply {
             text = txt
@@ -1115,13 +1569,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun createDarkSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
+    private fun createModernSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
         return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
             override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
-                return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD) }
+                return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); textSize = 13f; setTypeface(null, Typeface.BOLD) }
             }
             override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
-                return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.WHITE); setBackgroundColor(Color.parseColor("#262626")); setPadding(32, 24, 32, 24) }
+                return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); setBackgroundColor(Color.parseColor("#1E293B")); setPadding(32, 24, 32, 24) }
             }
         }
     }
@@ -1129,12 +1583,12 @@ class MainActivity : AppCompatActivity() {
     private fun createMetricCard(parent: LinearLayout, title: String, initVal: String, colorHex: String): TextView {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            setPadding(20, 16, 20, 16)
+            background = roundedBox("#161F30", 24f, "#26334D")
+            setPadding(22, 18, 22, 18)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 6, 6, 6) }
         }
-        val tvVal = label(initVal, 16f, colorHex, true)
-        card.addView(label(title, 11f, "#888888"))
+        val tvVal = label(initVal, 17f, colorHex, true).apply { setPadding(0, 4, 0, 0) }
+        card.addView(label(title, 10f, "#94A3B8", true))
         card.addView(tvVal)
         parent.addView(card)
         return tvVal
@@ -1147,10 +1601,10 @@ class MainActivity : AppCompatActivity() {
         }
         val edit = EditText(this).apply {
             setText(defaultVal)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F8FAFC"))
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
-        wrap.addView(label(hintText, 12f, "#BBBBBB"))
+        wrap.addView(label(hintText, 12f, "#94A3B8"))
         wrap.addView(edit)
         parent.addView(wrap)
         return edit
