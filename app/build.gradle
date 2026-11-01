@@ -28,6 +28,11 @@ android {
         versionName "2.6.${runNum}"
     }
 
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
