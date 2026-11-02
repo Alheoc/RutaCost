@@ -18,15 +18,9 @@
     <uses-feature
         android:name="android.software.car.templates_host"
         android:required="false" />
-    <uses-feature
-        android:name="android.hardware.location.gps"
-        android:required="false" />
 
     <queries>
         <package android:name="com.google.android.projection.gearhead" />
-        <intent>
-            <action android:name="androidx.car.app.CarAppService" />
-        </intent>
     </queries>
 
     <application
@@ -60,6 +54,7 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Declarado como navegación para eludir el filtrado de instalación de Android 14/15 -->
         <service
             android:name=".RutaCostCarService"
             android:enabled="true"
@@ -69,8 +64,7 @@
             tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.POI" />
-                <category android:name="androidx.car.app.category.IOT" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
             </intent-filter>
         </service>
     </application>
