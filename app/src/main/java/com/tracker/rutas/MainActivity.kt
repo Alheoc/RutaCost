@@ -46,15 +46,10 @@ import java.util.*
 
 class MainActivity : AppCompatActivity() {
 
-    companion object {
-        var liveStageDeltaText: String = ""
-    }
-
     private lateinit var mapView: MapView
     private var locationOverlay: MyLocationNewOverlay? = null
     private lateinit var livePolyline: Polyline
     private val mapRouteLines = mutableListOf<Polyline>()
-    private val stageMarkers = mutableListOf<Marker>()
 
     private lateinit var tvSpeed: TextView
     private lateinit var tvPeakSpeed: TextView
@@ -75,37 +70,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layoutActiveControls: LinearLayout
 
     private lateinit var tabTrack: TextView
-    private lateinit var tabStages: TextView
     private lateinit var tabRoutes: TextView
     private lateinit var tabGarage: TextView
 
     private lateinit var panelTrack: LinearLayout
-    private lateinit var panelStages: LinearLayout
     private lateinit var panelRoutes: LinearLayout
     private lateinit var panelGarage: LinearLayout
 
     private lateinit var routesContainer: LinearLayout
     private lateinit var garageContainer: LinearLayout
-    private lateinit var stagesContainer: LinearLayout
     private lateinit var spinnerRouteFilter: Spinner
     private lateinit var tvRouteStatsSummary: TextView
 
-    private lateinit var bannerStageLive: LinearLayout
-    private lateinit var tvStageBannerTitle: TextView
-    private lateinit var tvStageDelta: TextView
-    private lateinit var tvStageTimer: TextView
-
-    private var stagePickState = 0
-    private var tempPointA: GeoPoint? = null
-    private var tempPointB: GeoPoint? = null
-
-    private var armedStage: JSONObject? = null
-    private var stageState = 0
-    private var stageStartMs = 0L
-    private var stageStartDistKm = 0.0
-    private var stageReferencePass: JSONObject? = null
     private var isHeatmapMode = false
-
     private val uiHandler = Handler(Looper.getMainLooper())
     private var isCenteredOnce = false
     private var selectedFilterCarId: Long = -1L
@@ -222,7 +199,7 @@ class MainActivity : AppCompatActivity() {
             text = "🚗 Cargando..."
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 12f
-            setOnClickListener { switchTab(3) }
+            setOnClickListener { switchTab(2) }
         }
 
         titleCol.addView(appTitleRow)
@@ -260,48 +237,6 @@ class MainActivity : AppCompatActivity() {
         header.addView(tvStatusBadge)
         rootLayout.addView(header)
 
-        bannerStageLive = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setBackgroundColor(Color.parseColor("#0F172A"))
-            visibility = View.GONE
-        }
-        tvStageBannerTitle = TextView(this).apply {
-            text = "🏁 Tramo armado"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        tvStageTimer = TextView(this).apply {
-            text = "00:00.0"
-            setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        tvStageDelta = TextView(this).apply {
-            text = "--"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = roundedBox("#334155", null, 8)
-        }
-        val btnCancelStage = TextView(this).apply {
-            text = " ✕ "
-            setTextColor(Color.parseColor("#F43F5E"))
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setOnClickListener { stopStageMode() }
-        }
-        bannerStageLive.addView(tvStageBannerTitle)
-        bannerStageLive.addView(tvStageTimer)
-        bannerStageLive.addView(tvStageDelta)
-        bannerStageLive.addView(btnCancelStage)
-        rootLayout.addView(bannerStageLive)
-
         val mapContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.38f)
         }
@@ -318,18 +253,6 @@ class MainActivity : AppCompatActivity() {
             outlinePaint.strokeWidth = 13f
         }
         mapView.overlays.add(livePolyline)
-
-        val mapEventsReceiver = object : MapEventsReceiver {
-            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                if (p != null && stagePickState > 0) {
-                    handleStageMapTap(p)
-                    return true
-                }
-                return false
-            }
-            override fun longPressHelper(p: GeoPoint?): Boolean = false
-        }
-        mapView.overlays.add(MapEventsOverlay(mapEventsReceiver))
         mapContainer.addView(mapView)
 
         val btnCenterGps = TextView(this).apply {
@@ -370,12 +293,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         tabTrack = createTabButton("📡 Telemetría", true) { switchTab(0) }
-        tabStages = createTabButton("🏁 Tramos", false) { switchTab(1) }
-        tabRoutes = createTabButton("🗂️ Rutas", false) { switchTab(2) }
-        tabGarage = createTabButton("🚘 Garaje", false) { switchTab(3) }
+        tabRoutes = createTabButton("🗂️ Rutas", false) { switchTab(1) }
+        tabGarage = createTabButton("🚘 Garaje", false) { switchTab(2) }
 
         tabBarLayout.addView(tabTrack)
-        tabBarLayout.addView(tabStages)
         tabBarLayout.addView(tabRoutes)
         tabBarLayout.addView(tabGarage)
         bottomSheet.addView(tabBarLayout)
@@ -492,32 +413,6 @@ class MainActivity : AppCompatActivity() {
         panelTrack.addView(layoutActiveControls)
 
         bottomSheet.addView(panelTrack)
-
-        panelStages = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-
-        val btnNewStage = Button(this).apply {
-            text = "➕ CREAR TRAMO A-B (TOCAR MAPA)"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            background = roundedBox("#8B5CF6", null, 10)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(8) }
-            setOnClickListener { startStageCreationWizard() }
-        }
-        panelStages.addView(btnNewStage)
-
-        val scrollStages = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        stagesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scrollStages.addView(stagesContainer)
-        panelStages.addView(scrollStages)
-        bottomSheet.addView(panelStages)
 
         panelRoutes = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -638,23 +533,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun switchTab(index: Int) {
         panelTrack.visibility = if (index == 0) View.VISIBLE else View.GONE
-        panelStages.visibility = if (index == 1) View.VISIBLE else View.GONE
-        panelRoutes.visibility = if (index == 2) View.VISIBLE else View.GONE
-        panelGarage.visibility = if (index == 3) View.VISIBLE else View.GONE
+        panelRoutes.visibility = if (index == 1) View.VISIBLE else View.GONE
+        panelGarage.visibility = if (index == 2) View.VISIBLE else View.GONE
 
-        val tabs = listOf(tabTrack, tabStages, tabRoutes, tabGarage)
+        val tabs = listOf(tabTrack, tabRoutes, tabGarage)
         tabs.forEachIndexed { i, tv ->
             val active = i == index
             tv.setTextColor(Color.parseColor(if (active) "#F8FAFC" else txtSecondary))
             tv.background = if (active) roundedBox("#1E293B", "#38BDF8", 8) else null
         }
 
-        if (index == 1) renderStagesList()
-        if (index == 2) {
+        if (index == 1) {
             setupRouteFilterSpinner()
             renderRoutesList()
         }
-        if (index == 3) renderGarageList()
+        if (index == 2) renderGarageList()
     }
 
     private fun createMetricCard(label: String, initialValue: String, unit: String, colorHex: String, weight: Float): Pair<LinearLayout, TextView> {
@@ -704,439 +597,6 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             background = roundedBox(bgCard, strokeCard, 10)
         }
-    }
-
-    private fun startStageCreationWizard() {
-        stagePickState = 1
-        tempPointA = null
-        tempPointB = null
-        clearMapRoutes()
-        Toast.makeText(this, "🟢 Toca en el mapa el PUNTO DE SALIDA (A)", Toast.LENGTH_LONG).show()
-    }
-
-    private fun handleStageMapTap(p: GeoPoint) {
-        if (stagePickState == 1) {
-            tempPointA = p
-            val mA = Marker(mapView).apply {
-                position = p
-                title = "Salida (A)"
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            }
-            stageMarkers.add(mA)
-            mapView.overlays.add(mA)
-            mapView.invalidate()
-            stagePickState = 2
-            Toast.makeText(this, "🏁 Ahora toca en el mapa el PUNTO DE META (B)", Toast.LENGTH_LONG).show()
-        } else if (stagePickState == 2) {
-            tempPointB = p
-            val mB = Marker(mapView).apply {
-                position = p
-                title = "Meta (B)"
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-            }
-            stageMarkers.add(mB)
-            mapView.overlays.add(mB)
-            mapView.invalidate()
-            stagePickState = 0
-            promptSaveNewStage(tempPointA!!, tempPointB!!)
-        }
-    }
-
-    private fun promptSaveNewStage(pA: GeoPoint, pB: GeoPoint) {
-        val input = EditText(this).apply {
-            hint = "Nombre del Tramo (ej. Puerto de Galapagar)"
-            setTextColor(Color.parseColor(txtPrimary))
-            setHintTextColor(Color.parseColor(txtSecondary))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("🏁 Guardar Nuevo Tramo A-B")
-            .setView(input)
-            .setPositiveButton("Guardar") { _, _ ->
-                val name = input.text.toString().trim().ifEmpty { "Tramo ${System.currentTimeMillis() % 1000}" }
-                val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-                val arr = JSONArray(prefs.getString("stages_json", "[]"))
-                val obj = JSONObject().apply {
-                    put("id", System.currentTimeMillis())
-                    put("name", name)
-                    put("latA", pA.latitude)
-                    put("lonA", pA.longitude)
-                    put("latB", pB.latitude)
-                    put("lonB", pB.longitude)
-                    put("passes", JSONArray())
-                }
-                arr.put(obj)
-                prefs.edit().putString("stages_json", arr.toString()).apply()
-                renderStagesList()
-                Toast.makeText(this, "Tramo '$name' guardado", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancelar") { _, _ -> clearMapRoutes() }
-            .show()
-    }
-
-    private fun renderStagesList() {
-        stagesContainer.removeAllViews()
-        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val arr = JSONArray(prefs.getString("stages_json", "[]"))
-
-        if (arr.length() == 0) {
-            stagesContainer.addView(TextView(this).apply {
-                text = "No hay tramos creados.\nPulsa 'Crear Tramo A-B' y toca Salida y Meta en el mapa para competir contra tus tiempos o contra tus amigos."
-                setTextColor(Color.parseColor(txtSecondary))
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setPadding(dp(20), dp(30), dp(20), dp(30))
-            })
-            return
-        }
-
-        for (i in 0 until arr.length()) {
-            val st = arr.getJSONObject(i)
-            val passes = st.optJSONArray("passes") ?: JSONArray()
-
-            var bestMs = Long.MAX_VALUE
-            var bestHolder = "Sin récord"
-            for (k in 0 until passes.length()) {
-                val p = passes.getJSONObject(k)
-                val t = p.getLong("timeMs")
-                if (t < bestMs) {
-                    bestMs = t
-                    bestHolder = "${p.optString("driver", "Piloto")} (${p.optString("carName", "Coche")})"
-                }
-            }
-            val bestStr = if (bestMs == Long.MAX_VALUE) "Sin tiempos" else "${formatCrono(bestMs)} • $bestHolder"
-
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                background = roundedBox(bgCard, strokeCard, 12)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-            }
-
-            val title = TextView(this).apply {
-                text = "🏁 ${st.getString("name")}"
-                setTextColor(Color.parseColor(txtPrimary))
-                textSize = 15f
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            val sub = TextView(this).apply {
-                text = "🏆 Récord: $bestStr\n📊 Pasadas registradas: ${passes.length()}"
-                setTextColor(Color.parseColor("#10B981"))
-                textSize = 12f
-                setPadding(0, dp(3), 0, dp(8))
-            }
-
-            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-            val btnArm = Button(this).apply {
-                text = "🔥 ATACAR TRAMO"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                background = roundedBox("#10B981", null, 8)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.3f)
-                setOnClickListener { selectReferenceAndArmStage(st) }
-            }
-
-            val btnLeaderboard = Button(this).apply {
-                text = "🏆 Tiempos"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                background = roundedBox("#3B82F6", null, 8)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(6) }
-                setOnClickListener { showStageLeaderboardDialog(st) }
-            }
-
-            val btnShareRival = Button(this).apply {
-                text = "📤 Rival"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                background = roundedBox("#8B5CF6", null, 8)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 0.9f).apply { leftMargin = dp(6) }
-                setOnClickListener { exportImportStageDialog(st) }
-            }
-
-            val btnDel = Button(this).apply {
-                text = "🗑️"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                background = roundedBox("#EF4444", null, 8)
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(34)).apply { leftMargin = dp(6) }
-                setOnClickListener { deleteStage(st.getLong("id")) }
-            }
-
-            btnRow.addView(btnArm)
-            btnRow.addView(btnLeaderboard)
-            btnRow.addView(btnShareRival)
-            btnRow.addView(btnDel)
-
-            card.addView(title)
-            card.addView(sub)
-            card.addView(btnRow)
-            stagesContainer.addView(card)
-        }
-    }
-
-    private fun selectReferenceAndArmStage(stage: JSONObject) {
-        val passes = stage.optJSONArray("passes") ?: JSONArray()
-        if (passes.length() == 0) {
-            armStage(stage, null)
-            return
-        }
-
-        val options = mutableListOf<String>()
-        val passObjs = mutableListOf<JSONObject>()
-
-        var bestPass: JSONObject? = null
-        var bestMs = Long.MAX_VALUE
-        for (i in 0 until passes.length()) {
-            val p = passes.getJSONObject(i)
-            if (p.getLong("timeMs") < bestMs) {
-                bestMs = p.getLong("timeMs")
-                bestPass = p
-            }
-        }
-        if (bestPass != null) {
-            options.add("🏆 Récord Absoluto: ${formatCrono(bestMs)} (${bestPass.optString("driver")})")
-            passObjs.add(bestPass)
-        }
-
-        for (i in 0 until passes.length()) {
-            val p = passes.getJSONObject(i)
-            options.add("⏱️ ${formatCrono(p.getLong("timeMs"))} - ${p.optString("driver")} (${p.optString("carName")}) [${p.optString("date")}]")
-            passObjs.add(p)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("🎯 Elige Referencia")
-            .setItems(options.toTypedArray()) { _, which ->
-                armStage(stage, passObjs[which])
-            }
-            .show()
-    }
-
-    private fun armStage(stage: JSONObject, refPass: JSONObject?) {
-        armedStage = stage
-        stageReferencePass = refPass
-        stageState = 1
-        liveStageDeltaText = "LISTO EN SALIDA"
-
-        bannerStageLive.visibility = View.VISIBLE
-        tvStageBannerTitle.text = "⏳ Dirígete a Salida (A): ${stage.getString("name")}"
-        tvStageTimer.text = "00:00.0"
-        tvStageDelta.text = "ARMADO"
-        tvStageDelta.background = roundedBox("#F59E0B", null, 8)
-
-        clearMapRoutes()
-        val pA = GeoPoint(stage.getDouble("latA"), stage.getDouble("lonA"))
-        val pB = GeoPoint(stage.getDouble("latB"), stage.getDouble("lonB"))
-
-        val mA = Marker(mapView).apply { position = pA; title = "SALIDA (A)" }
-        val mB = Marker(mapView).apply { position = pB; title = "META (B)" }
-        stageMarkers.add(mA); stageMarkers.add(mB)
-        mapView.overlays.add(mA); mapView.overlays.add(mB)
-        mapView.controller.animateTo(pA)
-        mapView.invalidate()
-
-        if (!TrackService.isTracking) {
-            startTrackingRun()
-        } else if (TrackService.isPaused) {
-            TrackService.toggleManualPause()
-        }
-        switchTab(0)
-    }
-
-    private fun stopStageMode() {
-        stageState = 0
-        armedStage = null
-        stageReferencePass = null
-        liveStageDeltaText = ""
-        bannerStageLive.visibility = View.GONE
-        clearMapRoutes()
-    }
-
-    private fun checkStageTriggers(pt: GeoPoint) {
-        val st = armedStage ?: return
-        val res = FloatArray(1)
-
-        if (stageState == 1) {
-            Location.distanceBetween(pt.latitude, pt.longitude, st.getDouble("latA"), st.getDouble("lonA"), res)
-            if (res[0] <= 32f) {
-                stageState = 2
-                stageStartMs = System.currentTimeMillis()
-                stageStartDistKm = TrackService.distanceKm
-                tvStageBannerTitle.text = "🔥 EN TRAMO: ${st.getString("name")}"
-                Toast.makeText(this, "🟢 ¡SALIDA! Cronómetro de tramo en marcha", Toast.LENGTH_SHORT).show()
-            }
-        } else if (stageState == 2) {
-            val elapsedMs = System.currentTimeMillis() - stageStartMs
-            tvStageTimer.text = formatCrono(elapsedMs)
-
-            val ref = stageReferencePass
-            if (ref != null) {
-                val pA = GeoPoint(st.getDouble("latA"), st.getDouble("lonA"))
-                val pB = GeoPoint(st.getDouble("latB"), st.getDouble("lonB"))
-                val totalStageDist = FloatArray(1)
-                Location.distanceBetween(pA.latitude, pA.longitude, pB.latitude, pB.longitude, totalStageDist)
-
-                val distToB = FloatArray(1)
-                Location.distanceBetween(pt.latitude, pt.longitude, pB.latitude, pB.longitude, distToB)
-
-                val progress = ((totalStageDist[0] - distToB[0]) / totalStageDist[0].coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val expectedMs = (ref.getLong("timeMs") * progress).toLong()
-                val diffSec = (elapsedMs - expectedMs) / 1000.0
-                val sign = if (diffSec <= 0) "" else "+"
-                val deltaFormatted = String.format(Locale.US, "%s%.1fs", sign, diffSec)
-                tvStageDelta.text = deltaFormatted
-                liveStageDeltaText = deltaFormatted
-                tvStageDelta.background = roundedBox(if (diffSec <= 0) "#10B981" else "#F43F5E", null, 8)
-            } else {
-                tvStageDelta.text = "1ª Ref"
-                liveStageDeltaText = formatCrono(elapsedMs)
-            }
-
-            Location.distanceBetween(pt.latitude, pt.longitude, st.getDouble("latB"), st.getDouble("lonB"), res)
-            if (res[0] <= 35f && elapsedMs > 5000L) {
-                finishStageRun(st, elapsedMs)
-            }
-        }
-    }
-
-    private fun finishStageRun(stage: JSONObject, finalTimeMs: Long) {
-        stageState = 0
-        val stageDistKm = (TrackService.distanceKm - stageStartDistKm).coerceAtLeast(0.01)
-        val avgKmh = stageDistKm / (finalTimeMs / 3600000.0)
-        val car = getActiveCar()
-        val sdf = SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault())
-
-        val passObj = JSONObject().apply {
-            put("timeMs", finalTimeMs)
-            put("driver", "@Alheoc")
-            put("carName", "${car.getString("brand")} ${car.getString("model")}")
-            put("avgKmh", avgKmh)
-            put("peakKmh", TrackService.maxSpeedKmh)
-            put("date", sdf.format(Date()))
-        }
-
-        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val arr = JSONArray(prefs.getString("stages_json", "[]"))
-        for (i in 0 until arr.length()) {
-            val s = arr.getJSONObject(i)
-            if (s.getLong("id") == stage.getLong("id")) {
-                val passes = s.optJSONArray("passes") ?: JSONArray()
-                passes.put(passObj)
-                s.put("passes", passes)
-                break
-            }
-        }
-        prefs.edit().putString("stages_json", arr.toString()).apply()
-
-        val ref = stageReferencePass
-        val diffMsg = if (ref != null) {
-            val diff = (finalTimeMs - ref.getLong("timeMs")) / 1000.0
-            val sign = if (diff <= 0) "" else "+"
-            "\nDiferencia vs ${ref.optString("driver")}: $sign${String.format(Locale.US, "%.2f", diff)} s"
-        } else "\n¡Primera referencia registrada!"
-
-        bannerStageLive.visibility = View.GONE
-        armedStage = null
-        liveStageDeltaText = ""
-
-        AlertDialog.Builder(this)
-            .setTitle("🏁 ¡META CRUZADA!")
-            .setMessage("Tramo: ${stage.getString("name")}\nTiempo Oficial: ${formatCrono(finalTimeMs)}\nVel. Media Tramo: ${String.format(Locale.US, "%.1f", avgKmh)} km/h$diffMsg\n\n(La ruta general continúa grabándose)")
-            .setPositiveButton("Genial", null)
-            .show()
-    }
-
-    private fun showStageLeaderboardDialog(stage: JSONObject) {
-        val passes = stage.optJSONArray("passes") ?: JSONArray()
-        if (passes.length() == 0) {
-            Toast.makeText(this, "Aún no hay tiempos en este tramo", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val list = mutableListOf<JSONObject>()
-        for (i in 0 until passes.length()) list.add(passes.getJSONObject(i))
-        list.sortBy { it.getLong("timeMs") }
-
-        val sb = StringBuilder()
-        list.forEachIndexed { idx, p ->
-            val medal = when (idx) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${idx + 1}." }
-            sb.append("$medal ${formatCrono(p.getLong("timeMs"))} — ${p.optString("driver")}\n")
-            sb.append("    🚗 ${p.optString("carName")} | Media: ${String.format(Locale.US, "%.1f", p.optDouble("avgKmh", 0.0))} km/h | 📅 ${p.optString("date")}\n\n")
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("🏆 Ranking: ${stage.getString("name")}")
-            .setMessage(sb.toString())
-            .setPositiveButton("Cerrar", null)
-            .show()
-    }
-
-    private fun exportImportStageDialog(stage: JSONObject) {
-        val options = arrayOf("📤 Copiar Código de Tramo + Mi Récord (Enviar a Amigo)", "📥 Pegar Código de Amigo / Rival")
-        AlertDialog.Builder(this)
-            .setTitle("⚔️ Pique con Amigos: ${stage.getString("name")}")
-            .setItems(options) { _, which ->
-                if (which == 0) {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("RutaCostStage", stage.toString()))
-                    Toast.makeText(this, "✅ Código copiado al portapapeles. Pégaselo a tu amigo por WhatsApp.", Toast.LENGTH_LONG).show()
-                } else {
-                    val input = EditText(this).apply { hint = "Pega aquí el JSON del tramo de tu amigo" }
-                    AlertDialog.Builder(this)
-                        .setTitle("📥 Importar Tiempo Rival")
-                        .setView(input)
-                        .setPositiveButton("Importar") { _, _ ->
-                            try {
-                                val imported = JSONObject(input.text.toString().trim())
-                                mergeImportedStage(imported)
-                            } catch (e: Exception) {
-                                Toast.makeText(this, "Código inválido", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .show()
-                }
-            }
-            .show()
-    }
-
-    private fun mergeImportedStage(imported: JSONObject) {
-        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val arr = JSONArray(prefs.getString("stages_json", "[]"))
-        var found = false
-        for (i in 0 until arr.length()) {
-            val s = arr.getJSONObject(i)
-            if (s.getString("name").equals(imported.getString("name"), true)) {
-                val localPasses = s.optJSONArray("passes") ?: JSONArray()
-                val impPasses = imported.optJSONArray("passes") ?: JSONArray()
-                for (k in 0 until impPasses.length()) localPasses.put(impPasses.getJSONObject(k))
-                s.put("passes", localPasses)
-                found = true
-                break
-            }
-        }
-        if (!found) arr.put(imported)
-        prefs.edit().putString("stages_json", arr.toString()).apply()
-        renderStagesList()
-        Toast.makeText(this, "✅ Tramo y tiempos rivales importados", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun deleteStage(id: Long) {
-        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val arr = JSONArray(prefs.getString("stages_json", "[]"))
-        val out = JSONArray()
-        for (i in 0 until arr.length()) {
-            val s = arr.getJSONObject(i)
-            if (s.getLong("id") != id) out.put(s)
-        }
-        prefs.edit().putString("stages_json", out.toString()).apply()
-        renderStagesList()
-    }
-
-    private fun formatCrono(ms: Long): String {
-        val min = (ms / 60000)
-        val sec = (ms % 60000) / 1000
-        val dec = (ms % 1000) / 100
-        return String.format(Locale.US, "%02d:%02d.%d", min, sec, dec)
     }
 
     private fun ensureDefaultGarage() {
@@ -1414,10 +874,6 @@ class MainActivity : AppCompatActivity() {
         val fuelLiters = (dist / 100.0) * cons
         val totalCost = fuelLiters * price
 
-        if (stageState != 0) {
-            stopStageMode()
-        }
-
         stopService(Intent(this, TrackService::class.java))
 
         if (dist >= 0.01 || pointsCopy.size >= 2) {
@@ -1425,7 +881,7 @@ class MainActivity : AppCompatActivity() {
             incrementCarOdometer(car.getLong("id"), dist)
             refreshActiveCarEnvironment()
             Toast.makeText(this, "✅ Ruta guardada en el historial", Toast.LENGTH_LONG).show()
-            switchTab(2)
+            switchTab(1)
         } else {
             Toast.makeText(this, "Ruta descartada (sin distancia recorrida)", Toast.LENGTH_SHORT).show()
         }
@@ -1511,9 +967,6 @@ class MainActivity : AppCompatActivity() {
             if (!isCenteredOnce) {
                 mapView.controller.animateTo(latestPt)
                 isCenteredOnce = true
-            }
-            if (stageState > 0) {
-                checkStageTriggers(latestPt)
             }
         }
     }
@@ -1755,8 +1208,6 @@ class MainActivity : AppCompatActivity() {
     private fun clearMapRoutes() {
         mapRouteLines.forEach { mapView.overlays.remove(it) }
         mapRouteLines.clear()
-        stageMarkers.forEach { mapView.overlays.remove(it) }
-        stageMarkers.clear()
         mapView.invalidate()
     }
 
