@@ -936,7 +936,6 @@ class MainActivity : AppCompatActivity() {
         mapView.controller.animateTo(pA)
         mapView.invalidate()
 
-        // Si la ruta general no estaba activa, la iniciamos. Si ya estaba en marcha, el tramo se integra sin reiniciarla.
         if (!TrackService.isTracking) {
             startTrackingRun()
         } else if (TrackService.isPaused) {
