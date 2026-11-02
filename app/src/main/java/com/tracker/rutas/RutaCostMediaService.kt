@@ -3,14 +3,17 @@ package com.tracker.rutas
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import androidx.media.MediaBrowserServiceCompat
 import org.json.JSONArray
 import java.util.Locale
@@ -19,7 +22,7 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
 
     private lateinit var mediaSession: MediaSessionCompat
     private val handler = Handler(Looper.getMainLooper())
-    
+
     private var lastRenderKey = ""
     private var cachedBitmap: Bitmap? = null
 
@@ -33,8 +36,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
     override fun onCreate() {
         super.onCreate()
 
-        // IMPORTANTE: Se elimina FLAG_HANDLES_MEDIA_BUTTONS.
-        // Solo se gestionan comandos de transporte táctiles de la UI, dejando el volante libre para la música.
         mediaSession = MediaSessionCompat(this, "RutaCostMediaSession").apply {
             setFlags(MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSessionCompat.Callback() {
@@ -50,6 +51,15 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
                     stopTrackingRun()
                 }
 
+                // Reenvío de mandos de volante a la app de música en segundo plano
+                override fun onSkipToNext() {
+                    forwardKeyToSystemMusic(KeyEvent.KEYCODE_MEDIA_NEXT)
+                }
+
+                override fun onSkipToPrevious() {
+                    forwardKeyToSystemMusic(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                }
+
                 override fun onCustomAction(action: String?, extras: Bundle?) {
                     if (action == "ACTION_STOP_RUN") {
                         stopTrackingRun()
@@ -62,8 +72,20 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         handler.post(ticker)
     }
 
+    /**
+     * Envía la pulsación de pista siguiente/anterior al reproductor de música activo (Spotify, YT Music, etc.)
+     */
+    private fun forwardKeyToSystemMusic(keyCode: Int) {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val down = KeyEvent(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, keyCode, 0)
+            val up = KeyEvent(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0)
+            audioManager.dispatchMediaKeyEvent(down)
+            audioManager.dispatchMediaKeyEvent(up)
+        } catch (_: Exception) {}
+    }
+
     private fun handlePlayPause() {
-        val svc = Intent(this, TrackService::class.java)
         if (!TrackService.isTracking) {
             startTrackingRun()
         } else {
@@ -122,6 +144,7 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val cost = (dist / 100.0) * cons * price
         val delta = MainActivity.liveStageDeltaText
 
+        // Clave de refresco
         val currentKey = "$speed|$peak|${String.format(Locale.US, "%.1f", dist)}|${String.format(Locale.US, "%.1f", cost)}|$delta|$isTracking|$isPaused"
         if (currentKey != lastRenderKey || cachedBitmap == null) {
             lastRenderKey = currentKey
@@ -129,10 +152,10 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         }
 
         val status = when {
-            !isTracking -> "Grabación lista"
+            !isTracking -> "Listo para iniciar"
             isPaused -> "⏸ En Pausa"
             delta.isNotEmpty() -> delta
-            else -> "Grabando trayecto..."
+            else -> "Grabando trayecto"
         }
 
         val meta = MediaMetadataCompat.Builder()
@@ -144,7 +167,13 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             .build()
         mediaSession.setMetadata(meta)
 
-        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_STOP
+        // Habilitamos SKIP_TO_NEXT y PREVIOUS para capturarlos y pasarlos a Spotify
+        val actions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_STOP or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+
         val state = when {
             !isTracking || isPaused -> PlaybackStateCompat.STATE_PAUSED
             else -> PlaybackStateCompat.STATE_PLAYING
@@ -166,6 +195,9 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         mediaSession.setPlaybackState(stateBuilder.build())
     }
 
+    /**
+     * Renderizado en 800x800 px para aprovechar todo el contenedor asignado por Android Auto
+     */
     private fun drawCockpitBitmap(
         spd: Int,
         peak: Int,
@@ -177,73 +209,73 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         tracking: Boolean,
         paused: Boolean
     ): Bitmap {
-        val size = 320
+        val size = 800
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val bgPaint = Paint().apply { color = Color.parseColor("#070A12") }
+        // Fondo
+        val bgPaint = Paint().apply { color = Color.parseColor("#080D1A") }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
+        // Marco perimetral
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 6f
+            strokeWidth = 14f
             color = when {
                 !tracking -> Color.parseColor("#1E293B")
                 paused -> Color.parseColor("#F59E0B")
                 else -> Color.parseColor("#10B981")
             }
         }
-        canvas.drawRoundRect(RectF(4f, 4f, size - 4f, size - 4f), 24f, 24f, borderPaint)
+        canvas.drawRoundRect(RectF(10f, 10f, size - 10f, size - 10f), 48f, 48f, borderPaint)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
 
-        // 1. ZONA SUPERIOR: Delta en grande (solo si tramo activo)
+        // 1. ZONA SUPERIOR: Estado / Delta
         if (delta.isNotEmpty()) {
             val isGreen = delta.contains("-")
             textPaint.color = Color.parseColor(if (isGreen) "#10B981" else "#F43F5E")
-            textPaint.textSize = 25f
-            canvas.drawText(delta, size / 2f, 44f, textPaint)
+            textPaint.textSize = 58f
+            canvas.drawText(delta, size / 2f, 105f, textPaint)
         } else {
             textPaint.color = Color.parseColor(if (tracking) "#38BDF8" else "#64748B")
-            textPaint.textSize = 15f
-            val label = if (!tracking) "STANDBY" else if (paused) "PAUSA" else "TELEMETRÍA EN VIVO"
-            canvas.drawText(label, size / 2f, 38f, textPaint)
+            textPaint.textSize = 38f
+            val label = if (!tracking) "STANDBY" else if (paused) "EN PAUSA" else "TELEMETRÍA EN VIVO"
+            canvas.drawText(label, size / 2f, 95f, textPaint)
         }
 
-        // 2. CENTRO: Velocidad digital destacada
-        textPaint.color = Color.parseColor("#F8FAFC")
-        textPaint.textSize = 96f
-        canvas.drawText("$spd", size / 2f, 148f, textPaint)
+        // 2. CENTRO: Velocímetro digital
+        textPaint.color = Color.parseColor("#FFFFFF")
+        textPaint.textSize = 250f
+        canvas.drawText("$spd", size / 2f, 380f, textPaint)
 
         textPaint.color = Color.parseColor("#38BDF8")
-        textPaint.textSize = 18f
-        canvas.drawText("KM/H", size / 2f, 176f, textPaint)
+        textPaint.textSize = 42f
+        canvas.drawText("KM/H", size / 2f, 450f, textPaint)
 
         // 3. ZONA MEDIA: Punta y Gasto
-        textPaint.textSize = 21f
+        textPaint.textSize = 50f
         textPaint.color = Color.parseColor("#F43F5E")
-        canvas.drawText("📍 $peak km/h", size * 0.28f, 230f, textPaint)
+        canvas.drawText("📍 $peak km/h", size * 0.28f, 570f, textPaint)
 
         if (!isBike) {
             textPaint.color = Color.parseColor("#10B981")
-            canvas.drawText("⛽ ${String.format(Locale.US, "%.2f", cost)} €", size * 0.72f, 230f, textPaint)
+            canvas.drawText("⛽ ${String.format(Locale.US, "%.2f", cost)} €", size * 0.72f, 570f, textPaint)
         }
 
         // 4. ZONA INFERIOR: Media y Distancia
         textPaint.color = Color.parseColor("#94A3B8")
-        textPaint.textSize = 17f
-        val bottomLine = "Med: ${String.format(Locale.US, "%.1f", avg)} km/h   •   ${String.format(Locale.US, "%.2f", dist)} km"
-        canvas.drawText(bottomLine, size / 2f, 282f, textPaint)
+        textPaint.textSize = 40f
+        val bottomLine = "Med: ${String.format(Locale.US, "%.1f", avg)} km/h  •  ${String.format(Locale.US, "%.2f", dist)} km"
+        canvas.drawText(bottomLine, size / 2f, 700f, textPaint)
 
         return bmp
     }
 
     override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot {
-        // DETECCIÓN AUTOMÁTICA DE ANDROID AUTO:
-        // En cuanto el coche solicita la conexión, se inicia la ruta automáticamente si no está en marcha.
         if (!TrackService.isTracking) {
             startTrackingRun()
         }
@@ -251,7 +283,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
     }
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
-        // Garantizar inicio de tracking si el sistema enlaza los elementos multimedia
         if (!TrackService.isTracking) {
             startTrackingRun()
         }
