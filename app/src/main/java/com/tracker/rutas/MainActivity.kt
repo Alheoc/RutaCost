@@ -26,11 +26,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
@@ -93,15 +91,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabBarLayout: LinearLayout
     private lateinit var btnThemeToggle: TextView
     private lateinit var btnHeatmapToggle: TextView
-
-    private val darkTileSource = object : OnlineTileSourceBase(
-        "CartoDark", 0, 20, 256, ".png",
-        arrayOf("https://a.basemaps.cartocdn.com/dark_all/", "https://b.basemaps.cartocdn.com/dark_all/", "https://c.basemaps.cartocdn.com/dark_all/")
-    ) {
-        override fun getTileURLString(pMapTileIndex: Long): String {
-            return baseUrl + MapTileIndex.getZoom(pMapTileIndex) + "/" + MapTileIndex.getX(pMapTileIndex) + "/" + MapTileIndex.getY(pMapTileIndex) + mImageFilenameEnding
-        }
-    }
 
     private val bgMain get() = if (isDarkMode) "#0B0F19" else "#F1F5F9"
     private val bgCard get() = if (isDarkMode) "#161F30" else "#FFFFFF"
@@ -242,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         mapView = MapView(this).apply {
-            setTileSource(if (isDarkMode) darkTileSource else TileSourceFactory.MAPNIK)
+            setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             controller.setZoom(16.0)
             controller.setCenter(GeoPoint(40.4168, -3.7038))
