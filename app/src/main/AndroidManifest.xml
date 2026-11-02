@@ -9,19 +9,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
-    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
-
-    <uses-feature
-        android:name="android.hardware.type.automotive"
-        android:required="false" />
-    <uses-feature
-        android:name="android.software.car.templates_host"
-        android:required="false" />
-
-    <queries>
-        <package android:name="com.google.android.projection.gearhead" />
-    </queries>
 
     <application
         android:allowBackup="true"
@@ -33,10 +20,6 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
-
-        <meta-data
-            android:name="androidx.car.app.minCarApiLevel"
-            android:value="1" />
 
         <activity
             android:name=".MainActivity"
@@ -54,17 +37,14 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
-        <!-- Declarado como navegación para eludir el filtrado de instalación de Android 14/15 -->
+        <!-- Servicio Multimedia Pasivo (Elude el bloqueo de instalación sin tocar audio) -->
         <service
-            android:name=".RutaCostCarService"
+            android:name=".RutaCostMediaService"
             android:enabled="true"
             android:exported="true"
-            android:icon="@drawable/ic_launcher_car"
-            android:label="RutaCost"
             tools:ignore="ExportedService">
             <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.NAVIGATION" />
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
     </application>
