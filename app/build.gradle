@@ -58,4 +58,5 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-common-java8:2.7.0'
     implementation 'org.osmdroid:osmdroid-android:6.1.18'
     implementation 'androidx.car.app:app:1.4.0'
+    implementation 'androidx.media:media:1.7.0'
 }
