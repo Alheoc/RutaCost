@@ -51,7 +51,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
                     stopTrackingRun()
                 }
 
-                // Reenvío de mandos de volante a la app de música en segundo plano
                 override fun onSkipToNext() {
                     forwardKeyToSystemMusic(KeyEvent.KEYCODE_MEDIA_NEXT)
                 }
@@ -72,9 +71,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         handler.post(ticker)
     }
 
-    /**
-     * Envía la pulsación de pista siguiente/anterior al reproductor de música activo (Spotify, YT Music, etc.)
-     */
     private fun forwardKeyToSystemMusic(keyCode: Int) {
         try {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -125,14 +121,12 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         val cars = JSONArray(prefs.getString("cars_json", "[]"))
         val activeId = prefs.getLong("active_car_id", -1L)
-        var carName = "Vehículo"
         var isBike = false
         var estCons = 6.8
 
         for (i in 0 until cars.length()) {
             val c = cars.getJSONObject(i)
             if (c.getLong("id") == activeId) {
-                carName = "${c.optString("brand")} ${c.optString("model")}"
                 isBike = c.optString("type", "car") == "bike"
                 estCons = c.optDouble("estConsumption", 6.8)
                 break
@@ -144,35 +138,40 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val cost = (dist / 100.0) * cons * price
         val delta = MainActivity.liveStageDeltaText
 
-        // Clave de refresco
-        val currentKey = "$speed|$peak|${String.format(Locale.US, "%.1f", dist)}|${String.format(Locale.US, "%.1f", cost)}|$delta|$isTracking|$isPaused"
+        // Solo redibuja la carátula cuando cambia velocidad, delta o estado
+        val currentKey = "$speed|$delta|$isTracking|$isPaused"
         if (currentKey != lastRenderKey || cachedBitmap == null) {
             lastRenderKey = currentKey
-            cachedBitmap = drawCockpitBitmap(speed, peak, avg, dist, cost, isBike, delta, isTracking, isPaused)
+            cachedBitmap = drawGiantCockpitBitmap(speed, delta, isTracking, isPaused)
         }
 
-        val status = when {
-            !isTracking -> "Listo para iniciar"
-            isPaused -> "⏸ En Pausa"
-            delta.isNotEmpty() -> delta
-            else -> "Grabando trayecto"
+        val costStr = if (isBike) "" else "  •  ⛽ ${String.format(Locale.US, "%.2f", cost)} €"
+        val distStr = "${String.format(Locale.US, "%.2f", dist)} km"
+
+        // TÍTULO GIGANTE IZQUIERDO: Si hay tramo activo, muestra el Delta en grande; si no, Distancia + Coste
+        val mainTitle = when {
+            !isTracking -> "Ruta finalizada • Pulsa Play"
+            isPaused -> "⏸ EN PAUSA • $distStr$costStr"
+            delta.isNotEmpty() -> "⏱ $delta  |  $distStr"
+            else -> "🛣 $distStr$costStr"
         }
+
+        // SUBTÍTULO IZQUIERDO: Punta y Velocidad Media bien legibles
+        val subTitle = "📍 Punta: $peak km/h   •   Media: ${String.format(Locale.US, "%.1f", avg)} km/h"
 
         val meta = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, "$speed km/h • $carName")
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Punta: $peak km/h | Med: ${String.format(Locale.US, "%.1f", avg)} km/h")
-            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, status)
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, mainTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "RutaCost")
             .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, cachedBitmap)
             .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, cachedBitmap)
             .build()
         mediaSession.setMetadata(meta)
 
-        // Habilitamos SKIP_TO_NEXT y PREVIOUS para capturarlos y pasarlos a Spotify
+        // Quitamos SKIP_TO_NEXT/PREVIOUS de las acciones visibles para limpiar la pantalla táctil
         val actions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
-                PlaybackStateCompat.ACTION_STOP or
-                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                PlaybackStateCompat.ACTION_STOP
 
         val state = when {
             !isTracking || isPaused -> PlaybackStateCompat.STATE_PAUSED
@@ -196,81 +195,75 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
     }
 
     /**
-     * Renderizado en 800x800 px para aprovechar todo el contenedor asignado por Android Auto
+     * Dibuja un velocímetro minimalista de máximo contraste que ocupa todo el bloque de la carátula
+     * sin textos pequeños que distraigan al volante.
      */
-    private fun drawCockpitBitmap(
+    private fun drawGiantCockpitBitmap(
         spd: Int,
-        peak: Int,
-        avg: Double,
-        dist: Double,
-        cost: Double,
-        isBike: Boolean,
         delta: String,
         tracking: Boolean,
         paused: Boolean
     ): Bitmap {
-        val size = 800
+        val size = 600
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        // Fondo
-        val bgPaint = Paint().apply { color = Color.parseColor("#080D1A") }
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+        val isDeltaActive = delta.isNotEmpty()
+        val isFaster = delta.contains("-")
 
-        // Marco perimetral
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 14f
+        // Color de acento según estado o según si vas ganando/perdiendo tiempo en el tramo
+        val accentColor = when {
+            !tracking -> Color.parseColor("#475569")
+            paused -> Color.parseColor("#F59E0B")
+            isDeltaActive && isFaster -> Color.parseColor("#10B981") // Verde intenso si mejoras
+            isDeltaActive && !isFaster -> Color.parseColor("#F43F5E") // Rojo intenso si pierdes
+            else -> Color.parseColor("#10B981")
+        }
+
+        // Fondo oscuro de alto contraste
+        val bgPaint = Paint().apply {
             color = when {
-                !tracking -> Color.parseColor("#1E293B")
-                paused -> Color.parseColor("#F59E0B")
-                else -> Color.parseColor("#10B981")
+                isDeltaActive && isFaster -> Color.parseColor("#042F2E")
+                isDeltaActive && !isFaster -> Color.parseColor("#3B0714")
+                else -> Color.parseColor("#070B14")
             }
         }
-        canvas.drawRoundRect(RectF(10f, 10f, size - 10f, size - 10f), 48f, 48f, borderPaint)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        // Marco grueso brillante (se ve con visión periférica)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 22f
+            color = accentColor
+        }
+        canvas.drawRoundRect(RectF(14f, 14f, size - 14f, size - 14f), 56f, 56f, borderPaint)
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        // 1. ZONA SUPERIOR: Estado / Delta
-        if (delta.isNotEmpty()) {
-            val isGreen = delta.contains("-")
-            textPaint.color = Color.parseColor(if (isGreen) "#10B981" else "#F43F5E")
-            textPaint.textSize = 58f
-            canvas.drawText(delta, size / 2f, 105f, textPaint)
+        // 1. ZONA SUPERIOR: Delta enorme o etiqueta corta
+        if (isDeltaActive) {
+            textPaint.color = accentColor
+            textPaint.textSize = 86f
+            canvas.drawText(delta, size / 2f, 130f, textPaint)
         } else {
-            textPaint.color = Color.parseColor(if (tracking) "#38BDF8" else "#64748B")
-            textPaint.textSize = 38f
-            val label = if (!tracking) "STANDBY" else if (paused) "EN PAUSA" else "TELEMETRÍA EN VIVO"
-            canvas.drawText(label, size / 2f, 95f, textPaint)
+            textPaint.color = accentColor
+            textPaint.textSize = 48f
+            val topLabel = if (!tracking) "LISTO" else if (paused) "PAUSA" else "EN VIVO"
+            canvas.drawText(topLabel, size / 2f, 110f, textPaint)
         }
 
-        // 2. CENTRO: Velocímetro digital
+        // 2. CENTRO MASIVO: Velocidad ocupando casi toda la altura del cuadro
         textPaint.color = Color.parseColor("#FFFFFF")
-        textPaint.textSize = 250f
-        canvas.drawText("$spd", size / 2f, 380f, textPaint)
+        textPaint.textSize = if (spd >= 100) 270f else 310f
+        canvas.drawText("$spd", size / 2f, 430f, textPaint)
 
+        // 3. BASE: Unidad KM/H grande y limpia
         textPaint.color = Color.parseColor("#38BDF8")
-        textPaint.textSize = 42f
-        canvas.drawText("KM/H", size / 2f, 450f, textPaint)
-
-        // 3. ZONA MEDIA: Punta y Gasto
-        textPaint.textSize = 50f
-        textPaint.color = Color.parseColor("#F43F5E")
-        canvas.drawText("📍 $peak km/h", size * 0.28f, 570f, textPaint)
-
-        if (!isBike) {
-            textPaint.color = Color.parseColor("#10B981")
-            canvas.drawText("⛽ ${String.format(Locale.US, "%.2f", cost)} €", size * 0.72f, 570f, textPaint)
-        }
-
-        // 4. ZONA INFERIOR: Media y Distancia
-        textPaint.color = Color.parseColor("#94A3B8")
-        textPaint.textSize = 40f
-        val bottomLine = "Med: ${String.format(Locale.US, "%.1f", avg)} km/h  •  ${String.format(Locale.US, "%.2f", dist)} km"
-        canvas.drawText(bottomLine, size / 2f, 700f, textPaint)
+        textPaint.textSize = 58f
+        canvas.drawText("KM/H", size / 2f, 535f, textPaint)
 
         return bmp
     }
