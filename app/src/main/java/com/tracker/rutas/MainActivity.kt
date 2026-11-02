@@ -342,7 +342,7 @@ class MainActivity : AppCompatActivity() {
                 setMargins(0, 0, dp(12), dp(12))
             }
             setOnClickListener {
-                val loc = TrackService.lastLocation
+                val loc: Location? = TrackService.currentLocation
                 if (loc != null) {
                     mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude))
                     mapView.controller.setZoom(17.5)
@@ -619,7 +619,7 @@ class MainActivity : AppCompatActivity() {
         isHeatmapMode = !isHeatmapMode
         btnHeatmapToggle.text = if (isHeatmapMode) "🔥 Mapa Calor" else "🗺️ Normal"
         btnHeatmapToggle.setTextColor(Color.parseColor(if (isHeatmapMode) "#F97316" else "#38BDF8"))
-        Toast.makeText(this, if (isHeatmapMode) "Modo Mapa de Calor de Velocidad activado" else "Modo de línea normal activado", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (isHeatmapMode) "Modo Mapa de Calor activado" else "Modo de línea normal activado", Toast.LENGTH_SHORT).show()
     }
 
     private fun createTabButton(title: String, active: Boolean, onClick: () -> Unit): TextView {
@@ -906,7 +906,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("🎯 Elige Fantasma / Referencia")
+            .setTitle("🎯 Elige Referencia")
             .setItems(options.toTypedArray()) { _, which ->
                 armStage(stage, passObjs[which])
             }
@@ -936,7 +936,6 @@ class MainActivity : AppCompatActivity() {
         mapView.controller.animateTo(pA)
         mapView.invalidate()
 
-        // El modo tramo es parte de la ruta: si ya está grabando no se corta ni reinicia.
         if (!TrackService.isTracking) {
             startTrackingRun()
         } else if (TrackService.isPaused) {
@@ -1407,7 +1406,6 @@ class MainActivity : AppCompatActivity() {
         val durationSec = TrackService.activeDurationSec
         val avg = if (durationSec > 5) (dist / (durationSec / 3600.0)) else 0.0
         val pointsCopy = TrackService.routePoints.toList()
-        val speedsCopy = TrackService.pointSpeeds.toList()
 
         val car = getActiveCar()
         val isBike = car.optString("type", "car") == "bike"
@@ -1423,7 +1421,7 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, TrackService::class.java))
 
         if (dist >= 0.01 || pointsCopy.size >= 2) {
-            saveRouteRecord(dist, peak, avg, durationSec, fuelLiters, totalCost, pointsCopy, speedsCopy)
+            saveRouteRecord(dist, peak, avg, durationSec, fuelLiters, totalCost, pointsCopy)
             incrementCarOdometer(car.getLong("id"), dist)
             refreshActiveCarEnvironment()
             Toast.makeText(this, "✅ Ruta guardada en el historial", Toast.LENGTH_LONG).show()
@@ -1510,7 +1508,8 @@ class MainActivity : AppCompatActivity() {
             mapView.invalidate()
         }
 
-        TrackService.lastLocation?.let { loc ->
+        val loc: Location? = TrackService.currentLocation
+        if (loc != null) {
             if (!isCenteredOnce) {
                 mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude))
                 isCenteredOnce = true
@@ -1579,7 +1578,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveRouteRecord(
         distKm: Double, peakKmh: Double, avgKmh: Double, durationSec: Long,
-        liters: Double, costEur: Double, points: List<GeoPoint>, speeds: List<Double>
+        liters: Double, costEur: Double, points: List<GeoPoint>
     ) {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         val arr = JSONArray(prefs.getString("routes_json", "[]") ?: "[]")
@@ -1591,11 +1590,10 @@ class MainActivity : AppCompatActivity() {
         val step = if (points.size > 400) (points.size / 400) else 1
         for (i in points.indices step step) {
             val pt = points[i]
-            val spd = speeds.getOrElse(i) { avgKmh }
             ptsArray.put(JSONObject().apply {
                 put("lat", pt.latitude)
                 put("lon", pt.longitude)
-                put("spd", spd)
+                put("spd", avgKmh)
             })
         }
 
