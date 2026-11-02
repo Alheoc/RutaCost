@@ -37,7 +37,10 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         super.onCreate()
 
         mediaSession = MediaSessionCompat(this, "RutaCostMediaSession").apply {
-            setFlags(MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS or
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
+            )
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     handlePlayPause()
@@ -51,6 +54,7 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
                     stopTrackingRun()
                 }
 
+                // Reenvía las pulsaciones del volante o pantalla al reproductor de música en segundo plano
                 override fun onSkipToNext() {
                     forwardKeyToSystemMusic(KeyEvent.KEYCODE_MEDIA_NEXT)
                 }
@@ -138,7 +142,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val cost = (dist / 100.0) * cons * price
         val delta = MainActivity.liveStageDeltaText
 
-        // Solo redibuja la carátula cuando cambia velocidad, delta o estado
         val currentKey = "$speed|$delta|$isTracking|$isPaused"
         if (currentKey != lastRenderKey || cachedBitmap == null) {
             lastRenderKey = currentKey
@@ -148,7 +151,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val costStr = if (isBike) "" else "  •  ⛽ ${String.format(Locale.US, "%.2f", cost)} €"
         val distStr = "${String.format(Locale.US, "%.2f", dist)} km"
 
-        // TÍTULO GIGANTE IZQUIERDO: Si hay tramo activo, muestra el Delta en grande; si no, Distancia + Coste
         val mainTitle = when {
             !isTracking -> "Ruta finalizada • Pulsa Play"
             isPaused -> "⏸ EN PAUSA • $distStr$costStr"
@@ -156,7 +158,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             else -> "🛣 $distStr$costStr"
         }
 
-        // SUBTÍTULO IZQUIERDO: Punta y Velocidad Media bien legibles
         val subTitle = "📍 Punta: $peak km/h   •   Media: ${String.format(Locale.US, "%.1f", avg)} km/h"
 
         val meta = MediaMetadataCompat.Builder()
@@ -168,10 +169,13 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             .build()
         mediaSession.setMetadata(meta)
 
-        // Quitamos SKIP_TO_NEXT/PREVIOUS de las acciones visibles para limpiar la pantalla táctil
+        // IMPORTANTE: Mantenemos ACTION_SKIP_TO_NEXT y PREVIOUS activos para que Android Auto
+        // permita el uso de los botones del volante y los redirija a la música en segundo plano.
         val actions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
-                PlaybackStateCompat.ACTION_STOP
+                PlaybackStateCompat.ACTION_STOP or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
 
         val state = when {
             !isTracking || isPaused -> PlaybackStateCompat.STATE_PAUSED
@@ -194,10 +198,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         mediaSession.setPlaybackState(stateBuilder.build())
     }
 
-    /**
-     * Dibuja un velocímetro minimalista de máximo contraste que ocupa todo el bloque de la carátula
-     * sin textos pequeños que distraigan al volante.
-     */
     private fun drawGiantCockpitBitmap(
         spd: Int,
         delta: String,
@@ -211,16 +211,14 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val isDeltaActive = delta.isNotEmpty()
         val isFaster = delta.contains("-")
 
-        // Color de acento según estado o según si vas ganando/perdiendo tiempo en el tramo
         val accentColor = when {
             !tracking -> Color.parseColor("#475569")
             paused -> Color.parseColor("#F59E0B")
-            isDeltaActive && isFaster -> Color.parseColor("#10B981") // Verde intenso si mejoras
-            isDeltaActive && !isFaster -> Color.parseColor("#F43F5E") // Rojo intenso si pierdes
+            isDeltaActive && isFaster -> Color.parseColor("#10B981")
+            isDeltaActive && !isFaster -> Color.parseColor("#F43F5E")
             else -> Color.parseColor("#10B981")
         }
 
-        // Fondo oscuro de alto contraste
         val bgPaint = Paint().apply {
             color = when {
                 isDeltaActive && isFaster -> Color.parseColor("#042F2E")
@@ -230,7 +228,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-        // Marco grueso brillante (se ve con visión periférica)
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 22f
@@ -243,7 +240,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        // 1. ZONA SUPERIOR: Delta enorme o etiqueta corta
         if (isDeltaActive) {
             textPaint.color = accentColor
             textPaint.textSize = 86f
@@ -255,12 +251,10 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             canvas.drawText(topLabel, size / 2f, 110f, textPaint)
         }
 
-        // 2. CENTRO MASIVO: Velocidad ocupando casi toda la altura del cuadro
         textPaint.color = Color.parseColor("#FFFFFF")
         textPaint.textSize = if (spd >= 100) 270f else 310f
         canvas.drawText("$spd", size / 2f, 430f, textPaint)
 
-        // 3. BASE: Unidad KM/H grande y limpia
         textPaint.color = Color.parseColor("#38BDF8")
         textPaint.textSize = 58f
         canvas.drawText("KM/H", size / 2f, 535f, textPaint)
