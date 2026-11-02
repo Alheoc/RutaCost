@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -44,7 +43,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlin.math.*
 
 class MainActivity : AppCompatActivity() {
 
@@ -92,18 +90,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerRouteFilter: Spinner
     private lateinit var tvRouteStatsSummary: TextView
 
-    // Modo Tramos (Integrado dentro de la Ruta)
     private lateinit var bannerStageLive: LinearLayout
     private lateinit var tvStageBannerTitle: TextView
     private lateinit var tvStageDelta: TextView
     private lateinit var tvStageTimer: TextView
 
-    private var stagePickState = 0 // 0=normal, 1=eligiendo A, 2=eligiendo B
+    private var stagePickState = 0
     private var tempPointA: GeoPoint? = null
     private var tempPointB: GeoPoint? = null
 
     private var armedStage: JSONObject? = null
-    private var stageState = 0 // 0=inactivo, 1=armado esperando A, 2=cronometrando hacia B
+    private var stageState = 0
     private var stageStartMs = 0L
     private var stageStartDistKm = 0.0
     private var stageReferencePass: JSONObject? = null
@@ -139,7 +136,7 @@ class MainActivity : AppCompatActivity() {
     private val uiUpdater = object : Runnable {
         override fun run() {
             updateTelemetryUI()
-            uiHandler.postDelayed(this, 250) // 4 Hz para precisión de crono en tramos
+            uiHandler.postDelayed(this, 250)
         }
     }
 
@@ -188,7 +185,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // CABECERA
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -264,7 +260,6 @@ class MainActivity : AppCompatActivity() {
         header.addView(tvStatusBadge)
         rootLayout.addView(header)
 
-        // BANNER DE TRAMO EN VIVO
         bannerStageLive = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -307,7 +302,6 @@ class MainActivity : AppCompatActivity() {
         bannerStageLive.addView(btnCancelStage)
         rootLayout.addView(bannerStageLive)
 
-        // MAPA (38% de altura)
         val mapContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.38f)
         }
@@ -363,14 +357,12 @@ class MainActivity : AppCompatActivity() {
         mapContainer.addView(btnCenterGps)
         rootLayout.addView(mapContainer)
 
-        // PANEL INFERIOR (62% de altura)
         bottomSheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor(bgMain))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.62f)
         }
 
-        // 4 PESTAÑAS
         tabBarLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
@@ -388,7 +380,6 @@ class MainActivity : AppCompatActivity() {
         tabBarLayout.addView(tabGarage)
         bottomSheet.addView(tabBarLayout)
 
-        // CONTENIDO PESTAÑA 0: TELEMETRÍA
         panelTrack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -430,7 +421,6 @@ class MainActivity : AppCompatActivity() {
 
         panelTrack.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8)) })
 
-        // FILA CONSUMO Y PRECIO
         rowFuelInputs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -457,7 +447,6 @@ class MainActivity : AppCompatActivity() {
 
         panelTrack.addView(Space(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(8)) })
 
-        // BOTONES DE CONTROL DE RUTA
         btnToggleTrack = Button(this).apply {
             text = "▶  INICIAR RUTA"
             setTextColor(Color.WHITE)
@@ -504,7 +493,6 @@ class MainActivity : AppCompatActivity() {
 
         bottomSheet.addView(panelTrack)
 
-        // CONTENIDO PESTAÑA 1: TRAMOS (TIME ATTACK)
         panelStages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -513,7 +501,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnNewStage = Button(this).apply {
-            text = "➕ CREAR TRamo A-B (TOCAR MAPA)"
+            text = "➕ CREAR TRAMO A-B (TOCAR MAPA)"
             setTextColor(Color.WHITE)
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
@@ -531,7 +519,6 @@ class MainActivity : AppCompatActivity() {
         panelStages.addView(scrollStages)
         bottomSheet.addView(panelStages)
 
-        // CONTENIDO PESTAÑA 2: HISTORIAL DE RUTAS
         panelRoutes = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -592,7 +579,6 @@ class MainActivity : AppCompatActivity() {
         panelRoutes.addView(scrollRoutes)
         bottomSheet.addView(panelRoutes)
 
-        // CONTENIDO PESTAÑA 3: GARAJE
         panelGarage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -719,8 +705,6 @@ class MainActivity : AppCompatActivity() {
             background = roundedBox(bgCard, strokeCard, 10)
         }
     }
-
-    // ==================== MODO TRAMOS (INTEGRADO EN LA RUTA GENERAL) ====================
 
     private fun startStageCreationWizard() {
         stagePickState = 1
@@ -952,8 +936,7 @@ class MainActivity : AppCompatActivity() {
         mapView.controller.animateTo(pA)
         mapView.invalidate()
 
-        // INTEGRACIÓN EN CALIENTE: Si la ruta general NO está iniciada, la iniciamos.
-        // Si YA está en marcha, no la cortamos ni la reiniciamos; el tramo corre dentro de ella.
+        // El modo tramo es parte de la ruta: si ya está grabando no se corta ni reinicia.
         if (!TrackService.isTracking) {
             startTrackingRun()
         } else if (TrackService.isPaused) {
@@ -969,7 +952,6 @@ class MainActivity : AppCompatActivity() {
         liveStageDeltaText = ""
         bannerStageLive.visibility = View.GONE
         clearMapRoutes()
-        // La ruta general sigue activa sin interrumpirse
     }
 
     private fun checkStageTriggers(loc: Location) {
@@ -978,7 +960,7 @@ class MainActivity : AppCompatActivity() {
 
         if (stageState == 1) {
             Location.distanceBetween(loc.latitude, loc.longitude, st.getDouble("latA"), st.getDouble("lonA"), res)
-            if (res[0] <= 32f) { // Radio de 32m al cruzar Salida A
+            if (res[0] <= 32f) {
                 stageState = 2
                 stageStartMs = System.currentTimeMillis()
                 stageStartDistKm = TrackService.distanceKm
@@ -1055,14 +1037,13 @@ class MainActivity : AppCompatActivity() {
             "\nDiferencia vs ${ref.optString("driver")}: $sign${String.format(Locale.US, "%.2f", diff)} s"
         } else "\n¡Primera referencia registrada!"
 
-        // Al terminar el tramo, limpiamos el banner de tramo pero NO detenemos la ruta general
         bannerStageLive.visibility = View.GONE
         armedStage = null
         liveStageDeltaText = ""
 
         AlertDialog.Builder(this)
             .setTitle("🏁 ¡META CRUZADA!")
-            .setMessage("Tramo: ${stage.getString("name")}\nTiempo Oficial: ${formatCrono(finalTimeMs)}\nVel. Media Tramo: ${String.format(Locale.US, "%.1f", avgKmh)} km/h$diffMsg\n\n(Tu ruta general sigue grabándose en segundo plano)")
+            .setMessage("Tramo: ${stage.getString("name")}\nTiempo Oficial: ${formatCrono(finalTimeMs)}\nVel. Media Tramo: ${String.format(Locale.US, "%.1f", avgKmh)} km/h$diffMsg\n\n(La ruta general continúa activa)")
             .setPositiveButton("Genial", null)
             .show()
     }
@@ -1158,8 +1139,6 @@ class MainActivity : AppCompatActivity() {
         val dec = (ms % 1000) / 100
         return String.format(Locale.US, "%02d:%02d.%d", min, sec, dec)
     }
-
-    // ==================== GARAJE Y MULTIVEHÍCULO ====================
 
     private fun ensureDefaultGarage() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
@@ -1413,8 +1392,6 @@ class MainActivity : AppCompatActivity() {
         renderGarageList()
     }
 
-    // ==================== TELEMETRÍA Y MAPA DE CALOR ====================
-
     private fun startTrackingRun() {
         saveFuelParams()
         clearMapRoutes()
@@ -1439,7 +1416,6 @@ class MainActivity : AppCompatActivity() {
         val fuelLiters = (dist / 100.0) * cons
         val totalCost = fuelLiters * price
 
-        // Al finalizar la ruta general, si había un tramo activo también lo cerramos
         if (stageState != 0) {
             stopStageMode()
         }
@@ -1545,8 +1521,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== PRECIO OFICIAL CARBURANTE ESPAÑA ====================
-
     private fun fetchSpainFuelPrice() {
         val car = getActiveCar()
         val fuelType = car.optString("fuelType", "G95")
@@ -1602,8 +1576,6 @@ class MainActivity : AppCompatActivity() {
             }
         }.start()
     }
-
-    // ==================== HISTORIAL DE RUTAS, MAPA DE CALOR Y BACKUP ====================
 
     private fun saveRouteRecord(
         distKm: Double, peakKmh: Double, avgKmh: Double, durationSec: Long,
@@ -1795,9 +1767,9 @@ class MainActivity : AppCompatActivity() {
     private fun speedToColor(spd: Double, maxSpd: Double): Int {
         val ratio = (spd / maxSpd.coerceAtLeast(50.0)).coerceIn(0.0, 1.0)
         return when {
-            ratio < 0.45 -> Color.parseColor("#10B981") // Verde (fluido/baja vel)
-            ratio < 0.75 -> Color.parseColor("#F59E0B") // Ámbar (ritmo medio)
-            else -> Color.parseColor("#F43F5E")         // Rojo (tramo rápido/punta)
+            ratio < 0.45 -> Color.parseColor("#10B981")
+            ratio < 0.75 -> Color.parseColor("#F59E0B")
+            else -> Color.parseColor("#F43F5E")
         }
     }
 
