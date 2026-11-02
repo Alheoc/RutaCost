@@ -342,9 +342,9 @@ class MainActivity : AppCompatActivity() {
                 setMargins(0, 0, dp(12), dp(12))
             }
             setOnClickListener {
-                val loc: Location? = TrackService.currentLocation
-                if (loc != null) {
-                    mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude))
+                val lastPt = TrackService.routePoints.lastOrNull()
+                if (lastPt != null) {
+                    mapView.controller.animateTo(lastPt)
                     mapView.controller.setZoom(17.5)
                 } else {
                     locationOverlay?.myLocation?.let {
@@ -936,6 +936,7 @@ class MainActivity : AppCompatActivity() {
         mapView.controller.animateTo(pA)
         mapView.invalidate()
 
+        // Si la ruta general no estaba activa, la iniciamos. Si ya estaba en marcha, el tramo se integra sin reiniciarla.
         if (!TrackService.isTracking) {
             startTrackingRun()
         } else if (TrackService.isPaused) {
@@ -953,12 +954,12 @@ class MainActivity : AppCompatActivity() {
         clearMapRoutes()
     }
 
-    private fun checkStageTriggers(loc: Location) {
+    private fun checkStageTriggers(pt: GeoPoint) {
         val st = armedStage ?: return
         val res = FloatArray(1)
 
         if (stageState == 1) {
-            Location.distanceBetween(loc.latitude, loc.longitude, st.getDouble("latA"), st.getDouble("lonA"), res)
+            Location.distanceBetween(pt.latitude, pt.longitude, st.getDouble("latA"), st.getDouble("lonA"), res)
             if (res[0] <= 32f) {
                 stageState = 2
                 stageStartMs = System.currentTimeMillis()
@@ -978,7 +979,7 @@ class MainActivity : AppCompatActivity() {
                 Location.distanceBetween(pA.latitude, pA.longitude, pB.latitude, pB.longitude, totalStageDist)
 
                 val distToB = FloatArray(1)
-                Location.distanceBetween(loc.latitude, loc.longitude, pB.latitude, pB.longitude, distToB)
+                Location.distanceBetween(pt.latitude, pt.longitude, pB.latitude, pB.longitude, distToB)
 
                 val progress = ((totalStageDist[0] - distToB[0]) / totalStageDist[0].coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val expectedMs = (ref.getLong("timeMs") * progress).toLong()
@@ -993,7 +994,7 @@ class MainActivity : AppCompatActivity() {
                 liveStageDeltaText = formatCrono(elapsedMs)
             }
 
-            Location.distanceBetween(loc.latitude, loc.longitude, st.getDouble("latB"), st.getDouble("lonB"), res)
+            Location.distanceBetween(pt.latitude, pt.longitude, st.getDouble("latB"), st.getDouble("lonB"), res)
             if (res[0] <= 35f && elapsedMs > 5000L) {
                 finishStageRun(st, elapsedMs)
             }
@@ -1042,7 +1043,7 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("🏁 ¡META CRUZADA!")
-            .setMessage("Tramo: ${stage.getString("name")}\nTiempo Oficial: ${formatCrono(finalTimeMs)}\nVel. Media Tramo: ${String.format(Locale.US, "%.1f", avgKmh)} km/h$diffMsg\n\n(La ruta general continúa activa)")
+            .setMessage("Tramo: ${stage.getString("name")}\nTiempo Oficial: ${formatCrono(finalTimeMs)}\nVel. Media Tramo: ${String.format(Locale.US, "%.1f", avgKmh)} km/h$diffMsg\n\n(La ruta general continúa grabándose)")
             .setPositiveButton("Genial", null)
             .show()
     }
@@ -1506,16 +1507,14 @@ class MainActivity : AppCompatActivity() {
         if (isTracking && pts.isNotEmpty()) {
             livePolyline.setPoints(pts)
             mapView.invalidate()
-        }
 
-        val loc: Location? = TrackService.currentLocation
-        if (loc != null) {
+            val latestPt = pts.last()
             if (!isCenteredOnce) {
-                mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude))
+                mapView.controller.animateTo(latestPt)
                 isCenteredOnce = true
             }
             if (stageState > 0) {
-                checkStageTriggers(loc)
+                checkStageTriggers(latestPt)
             }
         }
     }
