@@ -130,6 +130,12 @@ class MainActivity : AppCompatActivity() {
     private var stageStartPointIdx = 0
     private var stageMaxSpeedKmh = 0.0
     private var stageMaxSpeedPt: GeoPoint? = null
+    private var stageMaxLatG = 0.0
+    private var stageMaxBrakeG = 0.0
+    private var stageMaxAccelG = 0.0
+    private var stageBest0to100 = 0.0
+    private var stageBest60to100 = 0.0
+    private var stageBest80to120 = 0.0
     private val liveStageSamples = mutableListOf<JSONArray>()
     private var tvDeltaBig: TextView? = null
     private var tvStageLiveChrono: TextView? = null
@@ -1067,6 +1073,181 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun createElevationGraphView(altitudes: List<Double>, totalDistKm: Double): View {
+        return object : View(this) {
+            private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
+            private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
+            private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 16, 185, 129); style = Paint.Style.FILL }
+            private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val padL = 76f; val padR = 24f; val padT = 32f; val padB = 42f
+                val gw = w - padL - padR
+                val gh = h - padT - padB
+
+                canvas.drawRoundRect(RectF(0f, 0f, w, h), 22f, 22f, bgPaint)
+                val validAlts = altitudes.filter { it != 0.0 }
+                if (validAlts.size < 2) {
+                    canvas.drawText(tr("Sin datos de desnivel GPS en esta ruta", "No GPS elevation data on this route"), padL, h / 2f, txtPaint)
+                    return
+                }
+
+                val minAlt = (validAlts.minOrNull() ?: 0.0) - 5.0
+                val maxAlt = (validAlts.maxOrNull() ?: 100.0).coerceAtLeast(minAlt + 20.0) + 5.0
+                val span = (maxAlt - minAlt).coerceAtLeast(10.0)
+
+                for (step in 0..3) {
+                    val ratio = step / 3f
+                    val y = padT + gh * (1f - ratio)
+                    canvas.drawLine(padL, y, w - padR, y, gridPaint)
+                    canvas.drawText("${(minAlt + span * ratio).toInt()}m", 10f, y + 8f, txtPaint)
+                }
+
+                val pathFill = Path()
+                val pathStroke = Path()
+                for (i in validAlts.indices) {
+                    val x = padL + (i.toFloat() / (validAlts.size - 1)) * gw
+                    val y = padT + gh * (1f - ((validAlts[i] - minAlt) / span).toFloat())
+                    if (i == 0) {
+                        pathFill.moveTo(x, padT + gh)
+                        pathFill.lineTo(x, y)
+                        pathStroke.moveTo(x, y)
+                    } else {
+                        pathFill.lineTo(x, y)
+                        pathStroke.lineTo(x, y)
+                    }
+                    if (i == validAlts.size - 1) {
+                        pathFill.lineTo(x, padT + gh)
+                        pathFill.close()
+                    }
+                }
+                canvas.drawPath(pathFill, fillPaint)
+                canvas.drawPath(pathStroke, linePaint)
+
+                var gain = 0.0
+                for (i in 1 until validAlts.size) {
+                    val diff = validAlts[i] - validAlts[i - 1]
+                    if (diff > 0.4) gain += diff
+                }
+                val maxSlope = if (totalDistKm > 0.05) ((validAlts.maxOrNull()!! - validAlts.minOrNull()!!) / (totalDistKm * 1000.0)) * 100.0 else 0.0
+                txtPaint.color = Color.parseColor("#E2E8F0")
+                canvas.drawText(
+                    "⛰️ Máx: ${validAlts.maxOrNull()!!.toInt()} m   •   Desnivel +: +${gain.toInt()} m   •   Pend. media: ${String.format(Locale.US, "%.1f", maxSlope)}%",
+                    padL, h - 10f, txtPaint
+                )
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 280).apply { topMargin = 8; bottomMargin = 12 }
+        }
+    }
+
+    private fun createSelectableGraphSection(
+        speeds: List<Double>,
+        altitudes: List<Double>,
+        totalDistKm: Double,
+        isBike: Boolean
+    ): View {
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBox("#161F30", 20f, "#26334D")
+            setPadding(18, 8, 14, 8)
+        }
+        headerRow.addView(label(tr("📊 GRÁFICA:", "📊 CHART:"), 12f, "#38BDF8", true).apply { setPadding(0, 0, 12, 0) })
+
+        val spGraphMode = Spinner(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            adapter = createModernSpinnerAdapter(listOf(
+                tr("📈 Curva de Velocidad (km/h)", "📈 Speed Curve (km/h)"),
+                tr("⛰️ Perfil de Desnivel / Altitud (m)", "⛰️ Elevation Profile (m)")
+            ))
+        }
+        headerRow.addView(spGraphMode)
+        wrapper.addView(headerRow)
+
+        val chartHolder = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val speedView = createSpeedGraphView(speeds, isBike = isBike)
+        val elevView = createElevationGraphView(altitudes, totalDistKm).apply { visibility = View.GONE }
+        chartHolder.addView(speedView)
+        chartHolder.addView(elevView)
+        wrapper.addView(chartHolder)
+
+        spGraphMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                speedView.visibility = if (pos == 0) View.VISIBLE else View.GONE
+                elevView.visibility = if (pos == 1) View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        return wrapper
+    }
+
+    private fun createDynamicTelemetryCard(jsonObj: JSONObject): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 24f, "#38BDF8", 2)
+            setPadding(22, 18, 22, 18)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6; bottomMargin = 12 }
+        }
+        card.addView(label(tr("🏎️ FUERZAS G Y ACELERACIONES (MEJOR MARCA)", "🏎️ G-FORCES & ACCELERATION (BEST RUN)"), 12f, "#38BDF8", true).apply { setPadding(0, 0, 0, 10) })
+
+        val latG = jsonObj.optDouble("maxLatG", 0.0)
+        val brakeG = jsonObj.optDouble("maxBrakeG", 0.0)
+        val accelG = jsonObj.optDouble("maxAccelG", 0.0)
+        val peakG = maxOf(latG, brakeG, accelG)
+
+        val gRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBox("#0F172A", 18f, "#1E293B")
+            setPadding(16, 12, 16, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+        }
+        val gText = if (peakG > 0.02) {
+            "🌀 Pico: ${String.format(Locale.US, "%.2f", peakG)} G   |   ↔️ Curva: ${String.format(Locale.US, "%.2f", latG)} G   •   🛑 Frenada: ${String.format(Locale.US, "%.2f", brakeG)} G   •   🚀 Acel: ${String.format(Locale.US, "%.2f", accelG)} G"
+        } else {
+            tr("🌀 Fuerzas G: Sin picos significativos registrados", "🌀 G-Forces: No significant peaks recorded")
+        }
+        gRow.addView(label(gText, 12f, "#FBBF24", true))
+        card.addView(gRow)
+
+        val t0to100 = jsonObj.optDouble("best0to100Sec", 0.0)
+        val t60to100 = jsonObj.optDouble("best60to100Sec", 0.0)
+        val t80to120 = jsonObj.optDouble("best80to120Sec", 0.0)
+
+        val benchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        fun addBenchBox(title: String, secVal: Double, colorHex: String) {
+            val b = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = roundedBox("#0F172A", 18f, "#26334D")
+                setPadding(10, 12, 10, 12)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 4, 0) }
+            }
+            b.addView(label(title, 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+            val valStr = if (secVal > 0.0) "${String.format(Locale.US, "%.2f", secVal)} s" else "— s"
+            b.addView(label(valStr, 15f, if (secVal > 0.0) colorHex else "#64748B", true).apply { gravity = Gravity.CENTER; setPadding(0, 4, 0, 0) })
+            benchRow.addView(b)
+        }
+
+        addBenchBox("0 - 100 km/h", t0to100, "#10B981")
+        addBenchBox("60 - 100 km/h", t60to100, "#38BDF8")
+        addBenchBox("80 - 120 km/h", t80to120, "#F43F5E")
+        card.addView(benchRow)
+
+        return card
+    }
+
     private fun createRouteAndMarkersOverlay(
         isMainMap: Boolean,
         getPoints: () -> List<GeoPoint>,
@@ -1656,9 +1837,11 @@ class MainActivity : AppCompatActivity() {
             }
         ))
 
+        val alts = extractStageRunAltitudes(runObj)
         if (spds.isNotEmpty()) {
-            box.addView(createSpeedGraphView(spds, isBike = runIsBike))
+            box.addView(createSelectableGraphSection(spds, alts, distKm, runIsBike))
         }
+        box.addView(createDynamicTelemetryCard(runObj))
 
         val statsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1746,6 +1929,12 @@ class MainActivity : AppCompatActivity() {
         }
         stageMaxSpeedKmh = TrackService.currentSpeedKmh
         stageMaxSpeedPt = TrackService.currentGeoPoint ?: currentUserGeoPoint
+        stageMaxLatG = 0.0
+        stageMaxBrakeG = 0.0
+        stageMaxAccelG = 0.0
+        stageBest0to100 = 0.0
+        stageBest60to100 = 0.0
+        stageBest80to120 = 0.0
 
         stageTickHandler.post(stageTickRunnable)
         renderStagesSection()
@@ -1770,12 +1959,18 @@ class MainActivity : AppCompatActivity() {
             stageMaxSpeedKmh = spd
             if (curPt != null) stageMaxSpeedPt = curPt
         }
+        if (TrackService.maxLatG > stageMaxLatG) stageMaxLatG = TrackService.maxLatG
+        if (TrackService.maxBrakeG > stageMaxBrakeG) stageMaxBrakeG = TrackService.maxBrakeG
+        if (TrackService.maxAccelG > stageMaxAccelG) stageMaxAccelG = TrackService.maxAccelG
+        if (TrackService.best0to100Sec > 0.0 && (stageBest0to100 == 0.0 || TrackService.best0to100Sec < stageBest0to100)) stageBest0to100 = TrackService.best0to100Sec
+        if (TrackService.best60to100Sec > 0.0 && (stageBest60to100 == 0.0 || TrackService.best60to100Sec < stageBest60to100)) stageBest60to100 = TrackService.best60to100Sec
+        if (TrackService.best80to120Sec > 0.0 && (stageBest80to120 == 0.0 || TrackService.best80to120Sec < stageBest80to120)) stageBest80to120 = TrackService.best80to120Sec
 
         if (curPt != null) {
             val lastSample = liveStageSamples.lastOrNull()
             val lastElapsed = lastSample?.optDouble(3, -1.0) ?: -1.0
             if (elapsedSec - lastElapsed >= 0.8) {
-                liveStageSamples.add(JSONArray().put(curPt.latitude).put(curPt.longitude).put(spd).put(elapsedSec).put(distKm))
+                liveStageSamples.add(JSONArray().put(curPt.latitude).put(curPt.longitude).put(spd).put(elapsedSec).put(distKm).put(TrackService.currentAltitudeM))
             }
         }
 
@@ -1961,12 +2156,16 @@ class MainActivity : AppCompatActivity() {
         if (liveStageSamples.isNotEmpty()) {
             liveStageSamples.forEach { samplesJson.put(it) }
         } else {
+            val allAlts = TrackService.routeAltitudes.toList()
+            val startIdx = stageStartPointIdx.coerceIn(0, allAlts.size)
+            val altsSlice = if (startIdx < allAlts.size) allAlts.subList(startIdx, allAlts.size) else emptyList()
             for (i in pts.indices) {
                 val p = pts[i]
                 val s = if (i < spds.size) spds[i] else spds.average()
+                val alt = if (i < altsSlice.size) altsSlice[i] else TrackService.currentAltitudeM
                 val t = (i.toDouble() / pts.size.coerceAtLeast(1)) * totalSec
                 val d = (i.toDouble() / pts.size.coerceAtLeast(1)) * distKm
-                samplesJson.put(JSONArray().put(p.latitude).put(p.longitude).put(s).put(t).put(d))
+                samplesJson.put(JSONArray().put(p.latitude).put(p.longitude).put(s).put(t).put(d).put(alt))
             }
         }
 
@@ -1980,6 +2179,12 @@ class MainActivity : AppCompatActivity() {
             put("distanceKm", distKm)
             put("avgSpeedKmh", spds.average())
             put("maxSpeedKmh", maxSpd)
+            put("maxLatG", maxOf(stageMaxLatG, TrackService.maxLatG))
+            put("maxBrakeG", maxOf(stageMaxBrakeG, TrackService.maxBrakeG))
+            put("maxAccelG", maxOf(stageMaxAccelG, TrackService.maxAccelG))
+            put("best0to100Sec", if (stageBest0to100 > 0.0) stageBest0to100 else TrackService.best0to100Sec)
+            put("best60to100Sec", if (stageBest60to100 > 0.0) stageBest60to100 else TrackService.best60to100Sec)
+            put("best80to120Sec", if (stageBest80to120 > 0.0) stageBest80to120 else TrackService.best80to120Sec)
             put("heatZonesSummary", heatZonesSummary)
             put("sectorsSummary", sectorsSummary)
             if (maxPt != null) { put("maxLat", maxPt.latitude); put("maxLon", maxPt.longitude) }
@@ -2074,6 +2279,16 @@ class MainActivity : AppCompatActivity() {
         val samples = run?.optJSONArray("samples") ?: return list
         for (i in 0 until samples.length()) {
             list.add(samples.getJSONArray(i).optDouble(2, 70.0))
+        }
+        return list
+    }
+
+    private fun extractStageRunAltitudes(run: JSONObject?): List<Double> {
+        val list = mutableListOf<Double>()
+        val samples = run?.optJSONArray("samples") ?: return list
+        for (i in 0 until samples.length()) {
+            val s = samples.getJSONArray(i)
+            if (s.length() >= 6) list.add(s.optDouble(5, 0.0))
         }
         return list
     }
@@ -3004,6 +3219,12 @@ class MainActivity : AppCompatActivity() {
             put("durationSec", sec)
             put("avgSpeedKmh", avg)
             put("maxSpeedKmh", TrackService.maxSpeedKmh)
+            put("maxLatG", TrackService.maxLatG)
+            put("maxBrakeG", TrackService.maxBrakeG)
+            put("maxAccelG", TrackService.maxAccelG)
+            put("best0to100Sec", TrackService.best0to100Sec)
+            put("best60to100Sec", TrackService.best60to100Sec)
+            put("best80to120Sec", TrackService.best80to120Sec)
             put("consumption", cons)
             put("fuelPrice", price)
             if (maxPt != null) { put("maxSpeedLat", maxPt.latitude); put("maxSpeedLon", maxPt.longitude) }
@@ -3011,7 +3232,8 @@ class MainActivity : AppCompatActivity() {
             for (i in TrackService.routePoints.indices) {
                 val pt = TrackService.routePoints[i]
                 val spd = if (i < TrackService.routeSpeeds.size) TrackService.routeSpeeds[i] else avg
-                pts.put(JSONArray().put(pt.latitude).put(pt.longitude).put(spd))
+                val alt = if (i < TrackService.routeAltitudes.size) TrackService.routeAltitudes[i] else 0.0
+                pts.put(JSONArray().put(pt.latitude).put(pt.longitude).put(spd).put(alt))
             }
             put("points", pts)
         }
@@ -3083,6 +3305,16 @@ class MainActivity : AppCompatActivity() {
             GeoPoint(tripJson.getDouble("maxSpeedLat"), tripJson.getDouble("maxSpeedLon"))
         } else pts.lastOrNull()
         return Triple(pts, spds, maxPt)
+    }
+
+    private fun extractRouteAltitudes(tripJson: JSONObject): List<Double> {
+        val ptsArray = tripJson.optJSONArray("points") ?: return emptyList()
+        val alts = mutableListOf<Double>()
+        for (i in 0 until ptsArray.length()) {
+            val p = ptsArray.getJSONArray(i)
+            if (p.length() >= 4) alts.add(p.optDouble(3, 0.0))
+        }
+        return alts
     }
 
     private fun drawSavedRouteOnMainMap(tripJson: JSONObject) {
@@ -3159,7 +3391,14 @@ class MainActivity : AppCompatActivity() {
             }
         ))
 
-        box.addView(createSpeedGraphView(if (routeSpds.isNotEmpty()) routeSpds else listOf(avgSpd, maxSpd), isBike = tripIsBike))
+        val routeAlts = extractRouteAltitudes(tripJson)
+        box.addView(createSelectableGraphSection(
+            speeds = if (routeSpds.isNotEmpty()) routeSpds else listOf(avgSpd, maxSpd),
+            altitudes = routeAlts,
+            totalDistKm = dist,
+            isBike = tripIsBike
+        ))
+        box.addView(createDynamicTelemetryCard(tripJson))
 
         var inputCons: EditText? = null
         var inputPrice: EditText? = null
