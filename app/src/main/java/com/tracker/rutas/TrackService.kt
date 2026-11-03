@@ -5,6 +5,10 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -14,12 +18,38 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import org.osmdroid.util.GeoPoint
+import kotlin.math.abs
+import kotlin.math.sqrt
 
-class TrackService : Service(), LocationListener {
+class TrackService : Service(), LocationListener, SensorEventListener {
 
     private lateinit var locationManager: LocationManager
+    private lateinit var sensorManager: SensorManager
     private var lastLocation: Location? = null
     private var lastLocationUpdateMs = 0L
+
+    // Variables para cinemática GPS y validación cruzada de Fuerzas G
+    private var prevKinLocation: Location? = null
+    private var prevKinSpeedMs = 0.0
+    private var prevKinBearing = 0.0f
+    private var prevKinTimeMs = 0L
+    private var gpsLonG = 0.0
+    private var gpsLatG = 0.0
+
+    // Filtro anti-falsos positivos por Giroscopio y ventana móvil de acelerómetro
+    private var lastPhoneHandlingMs = 0L
+    private val accelWindow = ArrayDeque<Pair<Long, Double>>()
+    private var filteredSensorG = 0.0
+
+    // Variables de interpolación para 0-100, 60-100 y 80-120 km/h
+    private var prevSpeedSampleKmh = 0.0
+    private var prevSpeedSampleMs = 0L
+    private var start0to100Ms = -1L
+    private var start60to100Ms = -1L
+    private var start80to120Ms = -1L
+
+    // Buffer de suavizado de altitud GPS (5 muestras)
+    private val altitudeWindow = ArrayDeque<Double>()
 
     private val tickHandler = Handler(Looper.getMainLooper())
     private val tickRunnable = object : Runnable {
@@ -44,8 +74,22 @@ class TrackService : Service(), LocationListener {
         var maxSpeedKmh = 0.0
         var maxSpeedPoint: GeoPoint? = null
         var currentGeoPoint: GeoPoint? = null
+        var currentAltitudeM = 0.0
+
         val routePoints = mutableListOf<GeoPoint>()
         val routeSpeeds = mutableListOf<Double>()
+        val routeAltitudes = mutableListOf<Double>()
+
+        // Prestaciones y Fuerzas G máximas de la ruta activa
+        var maxLatG = 0.0
+        var maxBrakeG = 0.0
+        var maxAccelG = 0.0
+        var currentTotalG = 0.0
+
+        var best0to100Sec = 0.0
+        var best60to100Sec = 0.0
+        var best80to120Sec = 0.0
+
         var onUpdate: (() -> Unit)? = null
 
         fun reset() {
@@ -58,8 +102,18 @@ class TrackService : Service(), LocationListener {
             currentSpeedKmh = 0.0
             maxSpeedKmh = 0.0
             maxSpeedPoint = null
+            currentAltitudeM = 0.0
             routePoints.clear()
             routeSpeeds.clear()
+            routeAltitudes.clear()
+
+            maxLatG = 0.0
+            maxBrakeG = 0.0
+            maxAccelG = 0.0
+            currentTotalG = 0.0
+            best0to100Sec = 0.0
+            best60to100Sec = 0.0
+            best80to120Sec = 0.0
         }
 
         fun toggleManualPause() {
@@ -81,6 +135,7 @@ class TrackService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         createNotificationChannel()
     }
 
@@ -90,6 +145,13 @@ class TrackService : Service(), LocationListener {
             reset()
             isTracking = true
             lastLocationUpdateMs = System.currentTimeMillis()
+            prevKinLocation = null
+            prevSpeedSampleMs = 0L
+            start0to100Ms = -1L
+            start60to100Ms = -1L
+            start80to120Ms = -1L
+            altitudeWindow.clear()
+            accelWindow.clear()
 
             val notification = buildNotification("Iniciando GPS...", "0.00 km | Punta: 0 km/h")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -100,19 +162,76 @@ class TrackService : Service(), LocationListener {
 
             locationManager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                1000L,
+                500L,
                 1f,
                 this,
                 Looper.getMainLooper()
             )
+            registerInertialSensors()
             tickHandler.post(tickRunnable)
         }
         return START_STICKY
     }
 
+    private fun registerInertialSensors() {
+        try {
+            sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let {
+                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+            sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let {
+                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null || !isTracking || isPaused) return
+        val now = System.currentTimeMillis()
+
+        if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
+            val wx = event.values[0]
+            val wy = event.values[1]
+            val wz = event.values[2]
+            val omega = sqrt((wx * wx + wy * wy + wz * wz).toDouble())
+            // Si el móvil rota bruscamente (> 1.15 rad/s), se está manipulando o resbalando: veto de 2.2 segundos
+            if (omega > 1.15) {
+                lastPhoneHandlingMs = now
+                accelWindow.clear()
+                filteredSensorG = 0.0
+            }
+        } else if (event.sensor.type == Sensor.TYPE_LINEAR_ACCELERATION) {
+            if (now - lastPhoneHandlingMs < 2200L) {
+                filteredSensorG = 0.0
+                return
+            }
+            val ax = event.values[0].toDouble()
+            val ay = event.values[1].toDouble()
+            val az = event.values[2].toDouble()
+            val rawG = sqrt(ax * ax + ay * ay + az * az) / 9.80665
+
+            // Descartar golpes secos instantáneos (> 2.2 G en un solo tick)
+            if (rawG > 2.2) return
+
+            accelWindow.addLast(now to rawG)
+            while (accelWindow.isNotEmpty() && now - accelWindow.first().first > 550L) {
+                accelWindow.removeFirst()
+            }
+            // Exigir al menos 6 muestras sostenidas durante > 350 ms para evitar baches
+            if (accelWindow.size >= 6 && (now - accelWindow.first().first) >= 350L) {
+                filteredSensorG = accelWindow.map { it.second }.average()
+            } else {
+                filteredSensorG = 0.0
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
     private fun processSecondTick() {
         if (System.currentTimeMillis() - lastLocationUpdateMs > 4000L) {
             currentSpeedKmh = 0.0
+            gpsLatG = 0.0
+            gpsLonG = 0.0
         }
 
         if (!isPaused) {
@@ -149,7 +268,8 @@ class TrackService : Service(), LocationListener {
     override fun onLocationChanged(loc: Location) {
         val pt = GeoPoint(loc.latitude, loc.longitude)
         currentGeoPoint = pt
-        lastLocationUpdateMs = System.currentTimeMillis()
+        val nowMs = System.currentTimeMillis()
+        lastLocationUpdateMs = nowMs
 
         if (loc.accuracy > 35f) {
             onUpdate?.invoke()
@@ -159,11 +279,24 @@ class TrackService : Service(), LocationListener {
         val rawSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6) else 0.0
         currentSpeedKmh = if (rawSpeedKmh < 1.8) 0.0 else rawSpeedKmh
 
+        // Suavizado de altitud GPS (media móvil de 5 puntos)
+        if (loc.hasAltitude()) {
+            altitudeWindow.addLast(loc.altitude)
+            if (altitudeWindow.size > 5) altitudeWindow.removeFirst()
+            currentAltitudeM = altitudeWindow.average()
+        }
+
         if (!isPaused) {
             if (currentSpeedKmh > maxSpeedKmh) {
                 maxSpeedKmh = currentSpeedKmh
                 maxSpeedPoint = pt
             }
+
+            // 1. Cálculo de Tiempos de Aceleración y Recuperación (0-100, 60-100, 80-120)
+            updateAccelerationBenchmarks(currentSpeedKmh, nowMs)
+
+            // 2. Cálculo de Fuerzas G con Validación Cruzada (Cinemática GPS + Sensor Inercial)
+            updateCrossValidatedGForces(loc, currentSpeedKmh / 3.6, nowMs)
 
             lastLocation?.let { prev ->
                 val distMeters = prev.distanceTo(loc)
@@ -171,12 +304,14 @@ class TrackService : Service(), LocationListener {
                     distanceKm += (distMeters / 1000.0)
                     routePoints.add(pt)
                     routeSpeeds.add(currentSpeedKmh)
+                    routeAltitudes.add(currentAltitudeM)
                     if (maxSpeedPoint == null) maxSpeedPoint = pt
                     lastLocation = loc
                 }
             } ?: run {
                 routePoints.add(pt)
                 routeSpeeds.add(currentSpeedKmh)
+                routeAltitudes.add(currentAltitudeM)
                 if (maxSpeedPoint == null) maxSpeedPoint = pt
                 lastLocation = loc
             }
@@ -186,6 +321,122 @@ class TrackService : Service(), LocationListener {
 
         updateForegroundNotification()
         onUpdate?.invoke()
+    }
+
+    private fun updateAccelerationBenchmarks(spdKmh: Double, nowMs: Long) {
+        if (prevSpeedSampleMs == 0L) {
+            prevSpeedSampleKmh = spdKmh
+            prevSpeedSampleMs = nowMs
+            if (spdKmh < 3.5) start0to100Ms = nowMs
+            return
+        }
+
+        val dtMs = (nowMs - prevSpeedSampleMs).coerceAtLeast(1L)
+
+        // Si nos detenemos o bajamos de 3.5 km/h, rearmamos la salida de 0-100 km/h
+        if (spdKmh < 3.5) {
+            start0to100Ms = nowMs
+        } else if (prevSpeedSampleKmh < 3.5 && spdKmh >= 3.5) {
+            val ratio = ((3.5 - prevSpeedSampleKmh) / (spdKmh - prevSpeedSampleKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+            start0to100Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
+        }
+
+        // Cruce por 60 km/h en subida
+        if (spdKmh < 58.0) {
+            start60to100Ms = -1L
+        } else if (prevSpeedSampleKmh < 60.0 && spdKmh >= 60.0) {
+            val ratio = ((60.0 - prevSpeedSampleKmh) / (spdKmh - prevSpeedSampleKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+            start60to100Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
+        }
+
+        // Cruce por 80 km/h en subida
+        if (spdKmh < 78.0) {
+            start80to120Ms = -1L
+        } else if (prevSpeedSampleKmh < 80.0 && spdKmh >= 80.0) {
+            val ratio = ((80.0 - prevSpeedSampleKmh) / (spdKmh - prevSpeedSampleKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+            start80to120Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
+        }
+
+        // Meta 100 km/h (para 0-100 y 60-100)
+        if (prevSpeedSampleKmh < 100.0 && spdKmh >= 100.0) {
+            val ratio = ((100.0 - prevSpeedSampleKmh) / (spdKmh - prevSpeedSampleKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+            val cross100Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
+
+            if (start0to100Ms > 0L) {
+                val sec0to100 = (cross100Ms - start0to100Ms) / 1000.0
+                if (sec0to100 in 2.2..28.0) {
+                    if (best0to100Sec == 0.0 || sec0to100 < best0to100Sec) best0to100Sec = sec0to100
+                }
+                start0to100Ms = -1L
+            }
+
+            if (start60to100Ms > 0L) {
+                val sec60to100 = (cross100Ms - start60to100Ms) / 1000.0
+                if (sec60to100 in 1.0..20.0) {
+                    if (best60to100Sec == 0.0 || sec60to100 < best60to100Sec) best60to100Sec = sec60to100
+                }
+                start60to100Ms = -1L
+            }
+        }
+
+        // Meta 120 km/h (para 80-120)
+        if (prevSpeedSampleKmh < 120.0 && spdKmh >= 120.0) {
+            val ratio = ((120.0 - prevSpeedSampleKmh) / (spdKmh - prevSpeedSampleKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+            val cross120Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
+
+            if (start80to120Ms > 0L) {
+                val sec80to120 = (cross120Ms - start80to120Ms) / 1000.0
+                if (sec80to120 in 1.2..25.0) {
+                    if (best80to120Sec == 0.0 || sec80to120 < best80to120Sec) best80to120Sec = sec80to120
+                }
+                start80to120Ms = -1L
+            }
+        }
+
+        prevSpeedSampleKmh = spdKmh
+        prevSpeedSampleMs = nowMs
+    }
+
+    private fun updateCrossValidatedGForces(loc: Location, speedMs: Double, nowMs: Long) {
+        if (prevKinTimeMs > 0L && nowMs > prevKinTimeMs) {
+            val dtSec = (nowMs - prevKinTimeMs) / 1000.0
+            if (dtSec in 0.25..3.0 && loc.accuracy <= 20f && speedMs >= 2.2) {
+                // G Longitudinal por derivada de velocidad GPS
+                val dv = speedMs - prevKinSpeedMs
+                val rawLonG = (dv / dtSec) / 9.80665
+
+                // G Lateral por fuerza centrípeta (v * dTheta/dt)
+                var rawLatG = 0.0
+                if (loc.hasBearing() && prevKinLocation?.hasBearing() == true && speedMs >= 4.0) {
+                    var dHeading = loc.bearing - prevKinBearing
+                    while (dHeading > 180f) dHeading -= 360f
+                    while (dHeading < -180f) dHeading += 360f
+                    val omegaRad = Math.toRadians(abs(dHeading).toDouble()) / dtSec
+                    rawLatG = (speedMs * omegaRad) / 9.80665
+                }
+
+                // Fusión con acelerómetro filtrado (solo si es coherente con la cinemática del vehículo)
+                val gpsMag = sqrt(rawLonG * rawLonG + rawLatG * rawLatG)
+                val sensorBoost = if (filteredSensorG > 0.08 && gpsMag > 0.08 && abs(filteredSensorG - gpsMag) <= 0.45) {
+                    (filteredSensorG * 0.30 + gpsMag * 0.70) / gpsMag.coerceAtLeast(0.01)
+                } else {
+                    1.0
+                }
+
+                gpsLonG = (rawLonG * sensorBoost).coerceIn(-1.45, 1.35)
+                gpsLatG = (rawLatG * sensorBoost).coerceIn(0.0, 1.50)
+                currentTotalG = sqrt(gpsLonG * gpsLonG + gpsLatG * gpsLatG)
+
+                if (gpsLatG > maxLatG) maxLatG = gpsLatG
+                if (gpsLonG > 0.0 && gpsLonG > maxAccelG) maxAccelG = gpsLonG
+                if (gpsLonG < 0.0 && abs(gpsLonG) > maxBrakeG) maxBrakeG = abs(gpsLonG)
+            }
+        }
+
+        prevKinLocation = loc
+        prevKinSpeedMs = speedMs
+        if (loc.hasBearing()) prevKinBearing = loc.bearing
+        prevKinTimeMs = nowMs
     }
 
     private fun updateForegroundNotification() {
@@ -234,6 +485,7 @@ class TrackService : Service(), LocationListener {
     override fun onDestroy() {
         tickHandler.removeCallbacks(tickRunnable)
         locationManager.removeUpdates(this)
+        try { sensorManager.unregisterListener(this) } catch (_: Exception) {}
         isTracking = false
         isPaused = false
         isAutoPaused = false
