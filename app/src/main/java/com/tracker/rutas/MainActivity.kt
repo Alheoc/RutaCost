@@ -126,6 +126,10 @@ class MainActivity : AppCompatActivity() {
     private var isRecordingNewStage = false
     private var isAttackingStage = false
     private var stageRunStartMs = 0L
+    private var stageStartDistKm = 0.0
+    private var stageStartPointIdx = 0
+    private var stageMaxSpeedKmh = 0.0
+    private var stageMaxSpeedPt: GeoPoint? = null
     private val liveStageSamples = mutableListOf<JSONArray>()
     private var tvDeltaBig: TextView? = null
     private var tvStageLiveChrono: TextView? = null
@@ -1405,13 +1409,20 @@ class MainActivity : AppCompatActivity() {
             getPoints = {
                 when {
                     isPickingStagePoints && tempRoadPoints.isNotEmpty() -> tempRoadPoints
-                    isRecordingNewStage || isAttackingStage -> TrackService.routePoints
+                    isRecordingNewStage || isAttackingStage -> {
+                        val pts = TrackService.routePoints
+                        val idx = stageStartPointIdx.coerceIn(0, pts.size)
+                        pts.subList(idx, pts.size)
+                    }
                     else -> extractStageRunPoints(chosenRivalRun, activeStage)
                 }
             },
             getSpeeds = {
-                if (isRecordingNewStage || isAttackingStage) TrackService.routeSpeeds
-                else extractStageRunSpeeds(chosenRivalRun)
+                if (isRecordingNewStage || isAttackingStage) {
+                    val spds = TrackService.routeSpeeds
+                    val idx = stageStartPointIdx.coerceIn(0, spds.size)
+                    spds.subList(idx, spds.size)
+                } else extractStageRunSpeeds(chosenRivalRun)
             },
             isHeatmap = { stageMapHeatmap },
             isBikeMode = {
@@ -1419,11 +1430,11 @@ class MainActivity : AppCompatActivity() {
                 else chosenRivalRun?.optBoolean("isBike", false) ?: isActiveVehicleBike()
             },
             getMaxPt = {
-                if (isRecordingNewStage || isAttackingStage) TrackService.maxSpeedPoint
+                if (isRecordingNewStage || isAttackingStage) stageMaxSpeedPt
                 else extractStageRunMaxPt(chosenRivalRun)
             },
             getMaxSpd = {
-                if (isRecordingNewStage || isAttackingStage) TrackService.maxSpeedKmh
+                if (isRecordingNewStage || isAttackingStage) stageMaxSpeedKmh
                 else chosenRivalRun?.optDouble("maxSpeedKmh", 0.0) ?: 0.0
             },
             getStartFlag = {
@@ -1723,30 +1734,42 @@ class MainActivity : AppCompatActivity() {
         liveStageDeltaText = ""
 
         if (!TrackService.isTracking) {
+            stageStartDistKm = 0.0
+            stageStartPointIdx = 0
             val intent = Intent(this, TrackService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+            updateButtonState(true)
         } else {
-            TrackService.reset()
+            if (TrackService.isPaused) TrackService.toggleManualPause()
+            stageStartDistKm = TrackService.distanceKm
+            stageStartPointIdx = TrackService.routePoints.size
         }
+        stageMaxSpeedKmh = TrackService.currentSpeedKmh
+        stageMaxSpeedPt = TrackService.currentGeoPoint ?: currentUserGeoPoint
+
         stageTickHandler.post(stageTickRunnable)
         renderStagesSection()
     }
 
     private fun abortStageAttack() {
         stageTickHandler.removeCallbacks(stageTickRunnable)
-        stopService(Intent(this, TrackService::class.java))
         isAttackingStage = false
         isRecordingNewStage = false
         liveStageDeltaText = ""
-        Toast.makeText(this, tr("Intento abortado", "Attempt aborted"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Intento abortado (la ruta principal sigue activa)", "Attempt aborted (main route still active)"), Toast.LENGTH_SHORT).show()
         renderStagesSection()
     }
 
     private fun updateStageLiveTelemetry() {
         val elapsedSec = (System.currentTimeMillis() - stageRunStartMs) / 1000.0
         val spd = TrackService.currentSpeedKmh
-        val distKm = TrackService.distanceKm
+        val distKm = (TrackService.distanceKm - stageStartDistKm).coerceAtLeast(0.0)
         val curPt = TrackService.currentGeoPoint ?: currentUserGeoPoint
+
+        if (spd > stageMaxSpeedKmh) {
+            stageMaxSpeedKmh = spd
+            if (curPt != null) stageMaxSpeedPt = curPt
+        }
 
         if (curPt != null) {
             val lastSample = liveStageSamples.lastOrNull()
@@ -1828,13 +1851,17 @@ class MainActivity : AppCompatActivity() {
     private fun finishLiveStageRecording(isNewStage: Boolean) {
         stageTickHandler.removeCallbacks(stageTickRunnable)
         val totalSec = ((System.currentTimeMillis() - stageRunStartMs) / 1000.0).coerceAtLeast(1.0)
-        val distKm = TrackService.distanceKm.coerceAtLeast(0.05)
-        val maxSpd = TrackService.maxSpeedKmh
-        val spds = if (TrackService.routeSpeeds.isNotEmpty()) TrackService.routeSpeeds.toList() else listOf(distKm / (totalSec / 3600.0))
-        val pts = TrackService.routePoints.toList()
-        val maxPt = TrackService.maxSpeedPoint ?: pts.lastOrNull()
+        val distKm = (TrackService.distanceKm - stageStartDistKm).coerceAtLeast(0.05)
+        val allPts = TrackService.routePoints.toList()
+        val allSpds = TrackService.routeSpeeds.toList()
+        val startIdx = stageStartPointIdx.coerceIn(0, allPts.size)
+        val pts = if (startIdx < allPts.size) allPts.subList(startIdx, allPts.size) else allPts.takeLast(2)
+        val spdsSlice = if (startIdx < allSpds.size) allSpds.subList(startIdx, allSpds.size) else emptyList()
+        val spds = if (spdsSlice.isNotEmpty()) spdsSlice else listOf(distKm / (totalSec / 3600.0))
+        val maxSpd = maxOf(stageMaxSpeedKmh, spds.maxOrNull() ?: 0.0)
+        val maxPt = stageMaxSpeedPt ?: pts.lastOrNull()
 
-        stopService(Intent(this, TrackService::class.java))
+        // NO detenemos TrackService: la ruta general sigue activa e ininterrumpida
         isRecordingNewStage = false
         isAttackingStage = false
         liveStageDeltaText = ""
