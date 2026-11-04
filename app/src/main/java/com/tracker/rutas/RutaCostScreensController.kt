@@ -1917,11 +1917,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
                 val line2En = "📈 And ${String.format(Locale.US, "%.2f", costMarket)} € refueling at current market price (${String.format(Locale.US, "%.3f", pMkt)} €/L)"
                 val line3En = "💧 Estimated fuel: ${String.format(Locale.US, "%.2f", litersNeeded)} L"
 
-                tvCostExplanation.text = tr("$line1Es
-$line2Es
-$line3Es", "$line1En
-$line2En
-$line3En")
+                tvCostExplanation.text = tr("$line1Es\n$line2Es\n$line3Es", "$line1En\n$line2En\n$line3En")
             }
 
             val watcher = object : TextWatcher {
