@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
     internal var activeGuideCheckpoints = listOf<GeoPoint>()
     internal var plannerRouteRadars = listOf<RouteRadarItem>()
     internal var activeRouteRadars = listOf<RouteRadarItem>()
-    internal val dismissedRadarIds = mutableSetOf<String>()
+    internal val dismissedRadarIds: MutableSet<String> get() = RadarEngine.dismissed
     internal var activeAlertRadarId: String? = null
     internal var radarAlertCountdownSec = 0
     internal var radarPopupCard: LinearLayout? = null
@@ -420,7 +420,7 @@ class MainActivity : AppCompatActivity() {
             getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal },
             getGuidePoints = { activeGuideRoutePoints },
             getCheckpoints = { activeGuideCheckpoints },
-            getRadars = { activeRouteRadars }
+            getRadars = { RadarEngine.mergedForMap(activeRouteRadars) }
         ))
         mapView = mView
         applyMapDarkMode(mView)

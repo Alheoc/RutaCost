@@ -2170,7 +2170,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
         val speedCams = plannerRouteRadars.count { it.type == "SPEED" }
         val redLightCams = plannerRouteRadars.count { it.type == "RED_LIGHT" }
         forecastCard.addView(label(
-            "🚨 ${tr("Radares en esta ruta", "Cameras on this route")}: $speedCams ${tr("de velocidad (aviso 500m / 20s)", "speed (500m / 20s alert)")}   •   🚦📷 $redLightCams ${tr("de semáforo (aviso 50m / 10s)", "red-light (50m / 10s alert)")}",
+            "🚨 ${tr("Radares en esta ruta", "Cameras on this route")}: $speedCams ${tr("de velocidad", "speed")}   •   🚦📷 $redLightCams ${tr("de semáforo", "red-light")}",
             12f, "#F43F5E", true
         ).apply { setPadding(0, 0, 0, 6) })
 

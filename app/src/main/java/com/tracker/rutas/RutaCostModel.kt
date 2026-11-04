@@ -825,14 +825,26 @@ internal fun isRadarAlongRoute(rLat: Double, rLon: Double, routePts: List<GeoPoi
 internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): List<RouteRadarItem> {
     if (routePts.size < 2) return emptyList()
     val results = mutableListOf<RouteRadarItem>()
+    val dBuf = FloatArray(1)
 
-    // Construimos cajas envolventes (chunks de hasta ~35 km) a lo largo de la ruta para no saturar Overpass en viajes largos
-    val chunkSize = (routePts.size / 4).coerceAtLeast(60)
-    val bboxes = mutableListOf<String>()
-    var startIdx = 0
-    while (startIdx < routePts.size) {
-        val endIdx = (startIdx + chunkSize).coerceAtMost(routePts.size)
-        val sub = routePts.subList(startIdx, endIdx)
+    // Trozos de ~30 km de ruta: una consulta pequeña por trozo (evita timeouts de Overpass en viajes largos)
+    val chunks = mutableListOf<IntRange>()
+    var start = 0
+    var acc = 0f
+    for (i in 1 until routePts.size) {
+        Location.distanceBetween(routePts[i - 1].latitude, routePts[i - 1].longitude, routePts[i].latitude, routePts[i].longitude, dBuf)
+        acc += dBuf[0]
+        if (acc >= 30000f || i == routePts.size - 1) {
+            chunks.add(start..i)
+            start = i
+            acc = 0f
+        }
+    }
+
+    val t0 = System.currentTimeMillis()
+    for (c in chunks) {
+        if (System.currentTimeMillis() - t0 > 40_000L) break // tope: no dejar el planificador "calculando" indefinidamente
+        val sub = routePts.subList(c.first, c.last + 1)
         var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
         for (p in sub) {
             if (p.latitude < minLat) minLat = p.latitude
@@ -841,83 +853,15 @@ internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): Li
             if (p.longitude > maxLon) maxLon = p.longitude
         }
         val pad = 0.006
-        bboxes.add(String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLat - pad, minLon - pad, maxLat + pad, maxLon + pad))
-        if (endIdx == routePts.size) break
-        startIdx = endIdx - 1
-    }
-
-    val unionParts = bboxes.joinToString("") { box ->
-        "node['highway'='speed_camera']($box);" +
-        "node['enforcement'='maxspeed']($box);" +
-        "node['enforcement'='average_speed']($box);" +
-        "node['enforcement'='traffic_signals']($box);" +
-        "node['man_made'='monitoring_station']['monitoring:traffic'='yes']($box);" +
-        "relation['type'='enforcement']($box);"
-    }
-    val query = "[out:json][timeout:14];($unionParts);out center;"
-
-    val endpoints = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://lz4.overpass-api.de/api/interpreter"
-    )
-
-    var responseText: String? = null
-    for (ep in endpoints) {
-        try {
-            val url = URL("$ep?data=" + java.net.URLEncoder.encode(query, "UTF-8"))
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 9000
-                readTimeout = 11000
-                setRequestProperty("User-Agent", "${packageName}/2.6")
-            }
-            if (conn.responseCode in 200..299) {
-                val txt = conn.inputStream.bufferedReader().readText()
-                if (txt.contains("elements")) {
-                    responseText = txt
-                    break
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
-    if (responseText == null) return emptyList()
-
-    try {
-        val root = JSONObject(responseText)
-        val elements = root.optJSONArray("elements") ?: return emptyList()
-
-        for (i in 0 until elements.length()) {
-            val el = elements.getJSONObject(i)
-            val centerObj = el.optJSONObject("center")
-            val rLat = el.optDouble("lat", centerObj?.optDouble("lat", 0.0) ?: 0.0)
-            val rLon = el.optDouble("lon", centerObj?.optDouble("lon", 0.0) ?: 0.0)
-            if (rLat == 0.0 && rLon == 0.0) continue
-
-            // Filtrar usando distancia perpendicular exacta a cualquier segmento de la carretera (<= 85 m para cubrir pórticos y vías de servicio de autovía)
-            if (!isRadarAlongRoute(rLat, rLon, routePts, 85.0)) continue
-
-            val tags = el.optJSONObject("tags")
-            val enf = tags?.optString("enforcement", "") ?: ""
-            val hwy = tags?.optString("highway", "") ?: ""
-            val maxSpdStr = tags?.optString("maxspeed", "") ?: ""
-            val maxSpd = maxSpdStr.filter { it.isDigit() }.toIntOrNull()
-                ?: inferRouteRoadSpeedLimitAt(rLat, rLon, routePts)
-
-            val type = if (enf == "traffic_signals" || hwy == "traffic_signals") "RED_LIGHT" else "SPEED"
-            val id = "${el.optLong("id", i.toLong())}"
-            // Evitar duplicados muy próximos (< 35m del mismo tipo, p. ej. nodo + relación enforcement en el mismo pórtico)
-            val dDup = FloatArray(1)
-            val isDuplicate = results.any { existing ->
-                Location.distanceBetween(rLat, rLon, existing.lat, existing.lon, dDup)
-                existing.type == type && dDup[0] < 35f
-            }
-            if (!isDuplicate) {
-                results.add(RouteRadarItem(id, rLat, rLon, type, maxSpd))
-            }
+        val items = RadarEngine.fetchBox(minLat - pad, minLon - pad, maxLat + pad, maxLon + pad) ?: continue
+        for (rad in items) {
+            // Distancia perpendicular exacta a la ruta (<= 85 m cubre pórticos y vías de servicio de autovía)
+            if (!isRadarAlongRoute(rad.lat, rad.lon, routePts, 85.0)) continue
+            if (results.any { it.id == rad.id }) continue
+            val lim = if (rad.maxSpeedKmh > 0) rad.maxSpeedKmh else inferRouteRoadSpeedLimitAt(rad.lat, rad.lon, routePts)
+            results.add(rad.copy(maxSpeedKmh = lim))
         }
-    } catch (_: Exception) {}
+    }
     return results
 }
 
@@ -931,25 +875,12 @@ internal fun MainActivity.inferRouteRoadSpeedLimitAt(lat: Double, lon: Double, r
 }
 
 internal fun MainActivity.checkRadarProximityAlerts(userPt: GeoPoint) {
-    val activeList = if (activeRouteRadars.isNotEmpty()) activeRouteRadars else plannerRouteRadars
-    if (activeList.isEmpty()) return
-    val dBuf = FloatArray(1)
-
-    for (rad in activeList) {
-        if (dismissedRadarIds.contains(rad.id)) continue
-        if (activeAlertRadarId == rad.id) continue
-
-        Location.distanceBetween(userPt.latitude, userPt.longitude, rad.lat, rad.lon, dBuf)
-        val distMeters = dBuf[0]
-
-        if (rad.type == "SPEED" && distMeters <= 500f) {
-            triggerRadarPopup(rad, distMeters.toInt(), 20)
-            break
-        } else if (rad.type == "RED_LIGHT" && distMeters <= 50f) {
-            triggerRadarPopup(rad, distMeters.toInt(), 10)
-            break
-        }
-    }
+    // El motor carga solo los radares de la zona (con caché) y avisa de los que tienes DELANTE,
+    // aunque no hayas planificado ninguna ruta. Los de la ruta guía se suman a los de la zona.
+    val extra = if (activeRouteRadars.isNotEmpty()) activeRouteRadars else plannerRouteRadars
+    val hit = RadarEngine.evaluate(this, userPt, extra) ?: return
+    if (activeAlertRadarId == hit.radar.id) return
+    triggerRadarPopup(hit.radar, hit.distMeters, if (hit.radar.type == "SPEED") 20 else 10)
 }
 
 internal fun MainActivity.triggerRadarPopup(rad: RouteRadarItem, distMeters: Int, durationSec: Int) {
@@ -959,7 +890,11 @@ internal fun MainActivity.triggerRadarPopup(rad: RouteRadarItem, distMeters: Int
 
     if (rad.type == "SPEED") {
         tvRadarPopupTitle?.text = tr("🚨 ATENCIÓN: RADAR DE VELOCIDAD", "🚨 WARNING: SPEED CAMERA")
-        tvRadarPopupSub?.text = tr("Límite del radar: ${rad.maxSpeedKmh} km/h   •   Distancia: $distMeters m", "Camera limit: ${rad.maxSpeedKmh} km/h   •   Distance: $distMeters m")
+        tvRadarPopupSub?.text = if (rad.maxSpeedKmh > 0) {
+            tr("Límite del radar: ${rad.maxSpeedKmh} km/h   •   Distancia: $distMeters m", "Camera limit: ${rad.maxSpeedKmh} km/h   •   Distance: $distMeters m")
+        } else {
+            tr("Radar a $distMeters m", "Camera in $distMeters m")
+        }
     } else {
         tvRadarPopupTitle?.text = tr("🚦📷 ATENCIÓN: RADAR DE SEMÁFORO", "🚦📷 WARNING: RED-LIGHT CAMERA")
         tvRadarPopupSub?.text = tr("Cámara de semáforo a $distMeters m", "Red-light camera in $distMeters m")
