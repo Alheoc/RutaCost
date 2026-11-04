@@ -136,31 +136,6 @@ class MainActivity : AppCompatActivity() {
     internal var isCalculatingPlanner = false
     internal var activeGuideRoutePoints = listOf<GeoPoint>()
     internal var activeGuideCheckpoints = listOf<GeoPoint>()
-    internal var plannerRouteRadars = listOf<RouteRadarItem>()
-    internal var activeRouteRadars = listOf<RouteRadarItem>()
-    internal val dismissedRadarIds: MutableSet<String> get() = RadarEngine.dismissed
-    internal var activeAlertRadarId: String? = null
-    internal var radarAlertCountdownSec = 0
-    internal var radarPopupCard: LinearLayout? = null
-    internal var tvRadarPopupTitle: TextView? = null
-    internal var tvRadarPopupSub: TextView? = null
-    internal var btnRadarPopupAccept: Button? = null
-    internal val radarAlertHandler = Handler(Looper.getMainLooper())
-    internal val radarAlertTickRunnable = object : Runnable {
-        override fun run() {
-            if (radarAlertCountdownSec > 0) {
-                radarAlertCountdownSec--
-                btnRadarPopupAccept?.text = tr("✓ ACEPTAR (${radarAlertCountdownSec}s)", "✓ ACCEPT (${radarAlertCountdownSec}s)")
-                if (radarAlertCountdownSec <= 0) {
-                    activeAlertRadarId?.let { dismissedRadarIds.add(it) }
-                    activeAlertRadarId = null
-                    radarPopupCard?.visibility = View.GONE
-                } else {
-                    radarAlertHandler.postDelayed(this, 1000L)
-                }
-            }
-        }
-    }
     internal var bottomDockButtons = mutableListOf<LinearLayout>()
 
     internal var recentFilterCarId = -1L
@@ -221,7 +196,6 @@ class MainActivity : AppCompatActivity() {
                 mapView?.controller?.setZoom(16.5)
                 mapView?.controller?.animateTo(pt)
             }
-            checkRadarProximityAlerts(pt)
             mapView?.invalidate()
             stageMap?.invalidate()
             plannerMap?.invalidate()
@@ -419,8 +393,7 @@ class MainActivity : AppCompatActivity() {
             getMaxPt = { if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint },
             getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal },
             getGuidePoints = { activeGuideRoutePoints },
-            getCheckpoints = { activeGuideCheckpoints },
-            getRadars = { RadarEngine.mergedForMap(activeRouteRadars) }
+            getCheckpoints = { activeGuideCheckpoints }
         ))
         mapView = mView
         applyMapDarkMode(mView)
@@ -476,17 +449,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnHeatQuick = Button(this).apply {
-            text = if (mainMapHeatmapMode) tr("🔥 Calor: ON", "🔥 Heat: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
-            textSize = 13f
+            text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
+            textSize = 12f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
             background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
-            setPadding(14, 20, 14, 20)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
+            setPadding(10, 18, 10, 18)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
             setOnClickListener {
                 mainMapHeatmapMode = !mainMapHeatmapMode
-                text = if (mainMapHeatmapMode) tr("🔥 Calor: ON", "🔥 Heat: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
+                text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
                 setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
                 background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
                 legendBanner.text = getHeatmapLegendText(isActiveVehicleBike())
@@ -496,14 +469,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnCenterQuick = Button(this).apply {
-            text = tr("🎯 Mi Ubicación", "🎯 My Location")
-            textSize = 13f
+            text = tr("🎯 Centrar", "🎯 Center")
+            textSize = 12f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#38BDF8"))
             background = roundedBox("#1E293B", 24f, "#38BDF8")
-            setPadding(14, 20, 14, 20)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
+            setPadding(10, 18, 10, 18)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
             setOnClickListener {
                 val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
                 if (loc != null) {
@@ -511,7 +484,7 @@ class MainActivity : AppCompatActivity() {
                     mapView?.controller?.animateTo(loc)
                 } else {
                     startIdleLocationUpdates()
-                    Toast.makeText(this@MainActivity, tr("Buscando señal GPS...", "Searching GPS..."), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, tr("Buscando GPS...", "Searching GPS..."), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -558,35 +531,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
         }
         topStack.addView(tvPauseBanner)
-
-        val rPopup = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = roundedBox("#F51E1B4B", 28f, "#F43F5E", 4)
-            setPadding(24, 18, 24, 18)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12 }
-        }
-        tvRadarPopupTitle = label("🚨 RADAR DE VELOCIDAD", 18f, "#FBBF24", true).apply { gravity = Gravity.CENTER }
-        tvRadarPopupSub = label("Límite: 100 km/h • A 480 m", 14f, "#F8FAFC", true).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 12)
-        }
-        btnRadarPopupAccept = modernButton(tr("✓ ACEPTAR (20s)", "✓ ACCEPT (20s)"), "#F43F5E", "#FFFFFF") {
-            radarAlertHandler.removeCallbacks(radarAlertTickRunnable)
-            activeAlertRadarId?.let { dismissedRadarIds.add(it) }
-            activeAlertRadarId = null
-            radarAlertCountdownSec = 0
-            rPopup.visibility = View.GONE
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        rPopup.addView(tvRadarPopupTitle)
-        rPopup.addView(tvRadarPopupSub)
-        rPopup.addView(btnRadarPopupAccept)
-        radarPopupCard = rPopup
-        topStack.addView(rPopup)
-
         frame.addView(topStack)
 
         etConsumption = EditText(this).apply { setText(prefs.getString("last_cons", "6.8") ?: "6.8") }
@@ -611,10 +555,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        leftCol.addView(label(tr("VEL. PUNTA", "PEAK SPEED"), 11f, "#94A3B8", true))
+        leftCol.addView(label(tr("PUNTA", "PEAK"), 10f, "#94A3B8", true))
         tvMaxSpeed = label("0 km/h", 18f, "#F43F5E", true).apply { setPadding(0, 2, 0, 12) }
         leftCol.addView(tvMaxSpeed)
-        leftCol.addView(label(tr("VEL. MEDIA", "AVG SPEED"), 11f, "#94A3B8", true))
+        leftCol.addView(label(tr("MEDIA", "AVG"), 10f, "#94A3B8", true))
         tvAvgSpeed = label("0 km/h", 17f, "#F8FAFC", true)
         leftCol.addView(tvAvgSpeed)
 
@@ -629,7 +573,7 @@ class MainActivity : AppCompatActivity() {
         }
         tvSpeed = label("0", 44f, "#38BDF8", true).apply { gravity = Gravity.CENTER }
         centerGauge.addView(tvSpeed)
-        centerGauge.addView(label("KM/H", 11f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+        centerGauge.addView(label("KM/H", 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
 
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -639,10 +583,10 @@ class MainActivity : AppCompatActivity() {
                 if (!isActiveVehicleBike()) showQuickFuelAdjustDialog()
             }
         }
-        rightCol.addView(label(tr("DISTANCIA", "DISTANCE"), 11f, "#94A3B8", true))
+        rightCol.addView(label(tr("DISTANCIA", "DISTANCE"), 10f, "#94A3B8", true))
         tvDistance = label("0.00 km", 16f, "#F8FAFC", true).apply { setPadding(0, 2, 0, 12) }
         rightCol.addView(tvDistance)
-        tvCostTitleHud = label(tr("COSTE (Toca ⛽)", "COST (Tap ⛽)"), 11f, "#10B981", true)
+        tvCostTitleHud = label(tr("COSTE ⛽", "COST ⛽"), 10f, "#10B981", true)
         rightCol.addView(tvCostTitleHud)
         tvCost = label("0.00 €", 17f, "#10B981", true)
         rightCol.addView(tvCost)
@@ -869,7 +813,6 @@ class MainActivity : AppCompatActivity() {
 
         TrackService.currentGeoPoint?.let {
             currentUserGeoPoint = it
-            checkRadarProximityAlerts(it)
         }
         if (TrackService.isTracking && TrackService.routePoints.isNotEmpty()) {
             mapView?.controller?.setCenter(TrackService.routePoints.last())

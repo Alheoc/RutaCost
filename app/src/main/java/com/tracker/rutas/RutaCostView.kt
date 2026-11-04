@@ -454,7 +454,7 @@ internal fun MainActivity.createDynamicTelemetryCard(jsonObj: JSONObject): View 
         setPadding(22, 18, 22, 18)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6; bottomMargin = 12 }
     }
-    card.addView(label(tr("🏎️ FUERZAS G Y ACELERACIONES (MEJOR MARCA)", "🏎️ G-FORCES & ACCELERATION (BEST RUN)"), 12f, "#38BDF8", true).apply { setPadding(0, 0, 0, 10) })
+    card.addView(label(tr("🏎️ TELEMETRÍA DINÁMICA", "🏎️ DYNAMIC TELEMETRY"), 11f, "#38BDF8", true).apply { setPadding(0, 0, 0, 10) })
 
     val latG = jsonObj.optDouble("maxLatG", 0.0)
     val brakeG = jsonObj.optDouble("maxBrakeG", 0.0)
@@ -468,9 +468,9 @@ internal fun MainActivity.createDynamicTelemetryCard(jsonObj: JSONObject): View 
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
     }
     val gText = if (peakG > 0.02) {
-        "🌀 Pico: ${String.format(Locale.US, "%.2f", peakG)} G   |   ↔️ Curva: ${String.format(Locale.US, "%.2f", latG)} G   •   🛑 Frenada: ${String.format(Locale.US, "%.2f", brakeG)} G   •   🚀 Acel: ${String.format(Locale.US, "%.2f", accelG)} G"
+        "🌀 ${String.format(Locale.US, "%.2f", peakG)}G   •   ↔️ ${String.format(Locale.US, "%.2f", latG)}G   •   🛑 ${String.format(Locale.US, "%.2f", brakeG)}G   •   🚀 ${String.format(Locale.US, "%.2f", accelG)}G"
     } else {
-        tr("🌀 Fuerzas G: Sin picos significativos registrados", "🌀 G-Forces: No significant peaks recorded")
+        tr("🌀 Fuerzas G: —", "🌀 G-Forces: —")
     }
     gRow.addView(label(gText, 12f, "#FBBF24", true))
     card.addView(gRow)
@@ -517,8 +517,7 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
     getSelPt: (() -> GeoPoint?)? = null,
     getSelSpd: (() -> Double)? = null,
     getGuidePoints: (() -> List<GeoPoint>)? = null,
-    getCheckpoints: (() -> List<GeoPoint>)? = null,
-    getRadars: (() -> List<RouteRadarItem>)? = null
+    getCheckpoints: (() -> List<GeoPoint>)? = null
 ): Overlay {
     return object : Overlay() {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -645,20 +644,6 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 17f, borderPaint)
                 canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 12f, endPinPaint)
                 canvas.drawText("🟡 CP${idx + 1}", p.x - 36f, p.y - 22f, textPaint)
-            }
-
-            // Dibujar únicamente los iconos de los radares que pertenecen a la ruta planificada
-            val radars = getRadars?.invoke() ?: emptyList()
-            for (rad in radars) {
-                val p = Point()
-                map.projection.toPixels(GeoPoint(rad.lat, rad.lon), p)
-                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 20f, borderPaint)
-                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 15f, if (rad.type == "RED_LIGHT") endPinPaint else maxPinPaint)
-                val rIcon = if (rad.type == "RED_LIGHT") "🚦📷" else "🚨${rad.maxSpeedKmh}"
-                val rw = textPaint.measureText(rIcon)
-                val rRect = RectF(p.x - rw / 2 - 10f, p.y - 62f, p.x + rw / 2 + 10f, p.y - 22f)
-                canvas.drawRoundRect(rRect, 10f, 10f, textBgPaint)
-                canvas.drawText(rIcon, p.x - rw / 2, p.y - 32f, textPaint)
             }
 
             // Punto elegido tocando la gráfica de velocidad (etiqueta debajo del pin)

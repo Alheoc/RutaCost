@@ -500,14 +500,6 @@ internal fun MainActivity.getSavedPlacesArray(): JSONArray =
 internal fun MainActivity.saveSavedPlacesArray(arr: JSONArray) =
     getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("saved_places_json", arr.toString()).apply()
 
-internal data class RouteRadarItem(
-    val id: String,
-    val lat: Double,
-    val lon: Double,
-    val type: String, // "SPEED" o "RED_LIGHT"
-    val maxSpeedKmh: Int
-)
-
 internal data class LearnedCarConsumption(
     val urbanL100: Double,
     val secondaryL100: Double,
@@ -773,137 +765,6 @@ internal fun MainActivity.searchAddressLocations(queryText: String, onResults: (
     }.start()
 }
 
-// Distancia perpendicular mínima (en metros) desde un punto (rLat, rLon) al segmento de carretera A -> B
-internal fun distancePointToSegmentMeters(
-    rLat: Double, rLon: Double,
-    aLat: Double, aLon: Double,
-    bLat: Double, bLon: Double
-): Double {
-    val cosLat = kotlin.math.cos(Math.toRadians((aLat + bLat) * 0.5)).coerceAtLeast(0.2)
-    val ax = 0.0
-    val ay = 0.0
-    val bx = (bLon - aLon) * cosLat * 111320.0
-    val by = (bLat - aLat) * 111320.0
-    val px = (rLon - aLon) * cosLat * 111320.0
-    val py = (rLat - aLat) * 111320.0
-
-    val dx = bx - ax
-    val dy = by - ay
-    val lenSq = dx * dx + dy * dy
-    val t = if (lenSq > 0.0001) ((px * dx + py * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
-    val projX = ax + t * dx
-    val projY = ay + t * dy
-    val ex = px - projX
-    val ey = py - projY
-    return kotlin.math.sqrt(ex * ex + ey * ey)
-}
-
-internal fun isRadarAlongRoute(rLat: Double, rLon: Double, routePts: List<GeoPoint>, thresholdMeters: Double = 85.0): Boolean {
-    if (routePts.isEmpty()) return false
-    if (routePts.size == 1) {
-        val d = FloatArray(1)
-        Location.distanceBetween(rLat, rLon, routePts[0].latitude, routePts[0].longitude, d)
-        return d[0] <= thresholdMeters
-    }
-    for (i in 0 until routePts.size - 1) {
-        val p1 = routePts[i]
-        val p2 = routePts[i + 1]
-        // Descarte rápido por caja del segmento (~1.5 km margen) antes de proyectar
-        val minLat = minOf(p1.latitude, p2.latitude) - 0.002
-        val maxLat = maxOf(p1.latitude, p2.latitude) + 0.002
-        val minLon = minOf(p1.longitude, p2.longitude) - 0.002
-        val maxLon = maxOf(p1.longitude, p2.longitude) + 0.002
-        if (rLat in minLat..maxLat && rLon in minLon..maxLon) {
-            if (distancePointToSegmentMeters(rLat, rLon, p1.latitude, p1.longitude, p2.latitude, p2.longitude) <= thresholdMeters) {
-                return true
-            }
-        }
-    }
-    return false
-}
-
-internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): List<RouteRadarItem> {
-    if (routePts.size < 2) return emptyList()
-    val results = mutableListOf<RouteRadarItem>()
-    val dBuf = FloatArray(1)
-
-    // Trozos de ~30 km de ruta: una consulta pequeña por trozo (evita timeouts de Overpass en viajes largos)
-    val chunks = mutableListOf<IntRange>()
-    var start = 0
-    var acc = 0f
-    for (i in 1 until routePts.size) {
-        Location.distanceBetween(routePts[i - 1].latitude, routePts[i - 1].longitude, routePts[i].latitude, routePts[i].longitude, dBuf)
-        acc += dBuf[0]
-        if (acc >= 30000f || i == routePts.size - 1) {
-            chunks.add(start..i)
-            start = i
-            acc = 0f
-        }
-    }
-
-    val t0 = System.currentTimeMillis()
-    for (c in chunks) {
-        if (System.currentTimeMillis() - t0 > 40_000L) break // tope: no dejar el planificador "calculando" indefinidamente
-        val sub = routePts.subList(c.first, c.last + 1)
-        var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
-        for (p in sub) {
-            if (p.latitude < minLat) minLat = p.latitude
-            if (p.latitude > maxLat) maxLat = p.latitude
-            if (p.longitude < minLon) minLon = p.longitude
-            if (p.longitude > maxLon) maxLon = p.longitude
-        }
-        val pad = 0.006
-        val items = RadarEngine.fetchBox(minLat - pad, minLon - pad, maxLat + pad, maxLon + pad) ?: continue
-        for (rad in items) {
-            // Distancia perpendicular exacta a la ruta (<= 85 m cubre pórticos y vías de servicio de autovía)
-            if (!isRadarAlongRoute(rad.lat, rad.lon, routePts, 85.0)) continue
-            if (results.any { it.id == rad.id }) continue
-            val lim = if (rad.maxSpeedKmh > 0) rad.maxSpeedKmh else inferRouteRoadSpeedLimitAt(rad.lat, rad.lon, routePts)
-            results.add(rad.copy(maxSpeedKmh = lim))
-        }
-    }
-    return results
-}
-
-internal fun MainActivity.inferRouteRoadSpeedLimitAt(lat: Double, lon: Double, routePts: List<GeoPoint>): Int {
-    // Si la etiqueta OSM no especifica maxspeed numérico, estimamos por el tipo predominante de ruta
-    return when {
-        plannerHwyKm >= plannerUrbanKm && plannerHwyKm >= plannerSecKm -> 120
-        plannerSecKm >= plannerUrbanKm -> 90
-        else -> 50
-    }
-}
-
-internal fun MainActivity.checkRadarProximityAlerts(userPt: GeoPoint) {
-    // El motor carga solo los radares de la zona (con caché) y avisa de los que tienes DELANTE,
-    // aunque no hayas planificado ninguna ruta. Los de la ruta guía se suman a los de la zona.
-    val extra = if (activeRouteRadars.isNotEmpty()) activeRouteRadars else plannerRouteRadars
-    val hit = RadarEngine.evaluate(this, userPt, extra) ?: return
-    if (activeAlertRadarId == hit.radar.id) return
-    triggerRadarPopup(hit.radar, hit.distMeters, if (hit.radar.type == "SPEED") 20 else 10)
-}
-
-internal fun MainActivity.triggerRadarPopup(rad: RouteRadarItem, distMeters: Int, durationSec: Int) {
-    activeAlertRadarId = rad.id
-    radarAlertCountdownSec = durationSec
-    radarAlertHandler.removeCallbacks(radarAlertTickRunnable)
-
-    if (rad.type == "SPEED") {
-        tvRadarPopupTitle?.text = tr("🚨 ATENCIÓN: RADAR DE VELOCIDAD", "🚨 WARNING: SPEED CAMERA")
-        tvRadarPopupSub?.text = if (rad.maxSpeedKmh > 0) {
-            tr("Límite del radar: ${rad.maxSpeedKmh} km/h   •   Distancia: $distMeters m", "Camera limit: ${rad.maxSpeedKmh} km/h   •   Distance: $distMeters m")
-        } else {
-            tr("Radar a $distMeters m", "Camera in $distMeters m")
-        }
-    } else {
-        tvRadarPopupTitle?.text = tr("🚦📷 ATENCIÓN: RADAR DE SEMÁFORO", "🚦📷 WARNING: RED-LIGHT CAMERA")
-        tvRadarPopupSub?.text = tr("Cámara de semáforo a $distMeters m", "Red-light camera in $distMeters m")
-    }
-    btnRadarPopupAccept?.text = tr("✓ ACEPTAR (${durationSec}s)", "✓ ACCEPT (${durationSec}s)")
-    radarPopupCard?.visibility = View.VISIBLE
-    radarAlertHandler.postDelayed(radarAlertTickRunnable, 1000L)
-}
-
 internal fun MainActivity.calculatePlannedRouteOsrm() {
     val act = this
     val orig = plannerOriginPt ?: currentUserGeoPoint ?: GeoPoint(40.4168, -3.7038)
@@ -1125,9 +986,6 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
         val brakePenalty = (eventsDensity * 0.16).coerceIn(0.0, 1.8)
         val finalExpectedCons = (consAfterSail + climbPenalty + brakePenalty).coerceIn(1.5, 25.0)
 
-        // 4. Consultar radares de velocidad y cámara de semáforo exclusivamente en la ruta
-        val radarsOnRoute = act.fetchRouteRadarsOverpass(rPts)
-
         act.runOnUiThread {
             act.plannerRoadPoints = rPts
             act.plannerAltitudes = sampledAlts
@@ -1148,7 +1006,6 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
             act.plannerDetectedAccels = routeAccels
             act.plannerBrakePenaltyL100 = brakePenalty
             act.plannerExpectedConsL100 = finalExpectedCons
-            act.plannerRouteRadars = radarsOnRoute
             act.isCalculatingPlanner = false
             act.renderPlannerSubscreen()
         }
