@@ -214,9 +214,38 @@ internal fun MainActivity.createSpeedGraphView(
     labelA: String = "",
     speedsB: List<Double>? = null,
     labelB: String = "",
-    isBike: Boolean = false
+    isBike: Boolean = false,
+    onSelect: ((Int, Double) -> Unit)? = null
 ): View {
     return object : View(this) {
+        private var selIdx = -1
+        private val selLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 3f; style = Paint.Style.STROKE }
+        private val selDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        private val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 30, 41, 59); style = Paint.Style.FILL }
+        private val selTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 28f; typeface = Typeface.DEFAULT_BOLD }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (speedsB != null || speedsA.size < 2) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val gw = width - 68f - 24f
+                    val idx = ((((event.x - 68f) / gw) * (speedsA.size - 1)) + 0.5f).toInt().coerceIn(0, speedsA.size - 1)
+                    if (idx != selIdx) {
+                        selIdx = idx
+                        invalidate()
+                        onSelect?.invoke(idx, speedsA[idx])
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
         private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
         private val curvePaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -266,6 +295,19 @@ internal fun MainActivity.createSpeedGraphView(
                     val y2 = padT + gh * (1f - (speedsB[i + 1] / maxVal).toFloat())
                     canvas.drawLine(x1, y1, x2, y2, curvePaintB)
                 }
+            }
+
+            if (speedsB == null && selIdx in speedsA.indices && speedsA.size >= 2) {
+                val sx = padL + (selIdx.toFloat() / (speedsA.size - 1)) * gw
+                val sy = padT + gh * (1f - (speedsA[selIdx] / maxVal).toFloat())
+                canvas.drawLine(sx, padT, sx, padT + gh, selLinePaint)
+                canvas.drawCircle(sx, sy, 12f, selDotPaint)
+                val selLabel = "${String.format("%.0f", speedsA[selIdx])} km/h"
+                val tw = selTxtPaint.measureText(selLabel)
+                val bx = (sx - tw / 2f - 14f).coerceIn(4f, maxOf(4f, w - tw - 32f))
+                val by = (sy - 62f).coerceAtLeast(4f)
+                canvas.drawRoundRect(RectF(bx, by, bx + tw + 28f, by + 44f), 12f, 12f, selBgPaint)
+                canvas.drawText(selLabel, bx + 14f, by + 32f, selTxtPaint)
             }
 
             if (speedsB != null) {
@@ -361,7 +403,8 @@ internal fun MainActivity.createSelectableGraphSection(
     speeds: List<Double>,
     altitudes: List<Double>,
     totalDistKm: Double,
-    isBike: Boolean
+    isBike: Boolean,
+    onSelectSpeed: ((Int, Double) -> Unit)? = null
 ): View {
     val wrapper = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -388,7 +431,7 @@ internal fun MainActivity.createSelectableGraphSection(
     val chartHolder = FrameLayout(this).apply {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
-    val speedView = createSpeedGraphView(speeds, isBike = isBike)
+    val speedView = createSpeedGraphView(speeds, isBike = isBike, onSelect = onSelectSpeed)
     val elevView = createElevationGraphView(altitudes, totalDistKm).apply { visibility = View.GONE }
     chartHolder.addView(speedView)
     chartHolder.addView(elevView)
@@ -470,7 +513,9 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
     getMaxSpd: () -> Double,
     getStartFlag: (() -> GeoPoint?)? = null,
     getEndFlag: (() -> GeoPoint?)? = null,
-    onMapTap: ((GeoPoint) -> Unit)? = null
+    onMapTap: ((GeoPoint) -> Unit)? = null,
+    getSelPt: (() -> GeoPoint?)? = null,
+    getSelSpd: (() -> Double)? = null
 ): Overlay {
     return object : Overlay() {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -485,6 +530,7 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
         private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); style = Paint.Style.FILL }
         private val startPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); style = Paint.Style.FILL }
         private val endPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); style = Paint.Style.FILL }
+        private val selPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8"); style = Paint.Style.FILL }
         private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 15, 23, 42); style = Paint.Style.FILL }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); textSize = 25f; typeface = Typeface.DEFAULT_BOLD }
 
@@ -557,6 +603,20 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 val rect = RectF(p.x - tw / 2 - 14f, p.y - 66f, p.x + tw / 2 + 14f, p.y - 24f)
                 canvas.drawRoundRect(rect, 12f, 12f, textBgPaint)
                 canvas.drawText(txt, p.x - tw / 2, p.y - 34f, textPaint)
+            }
+
+            // Punto elegido tocando la gráfica de velocidad (etiqueta debajo del pin)
+            val selPt = getSelPt?.invoke()
+            if (selPt != null) {
+                val p = Point()
+                map.projection.toPixels(selPt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 18f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 13f, selPinPaint)
+                val selTxt = "📍 ${String.format("%.0f", getSelSpd?.invoke() ?: 0.0)} km/h"
+                val sw = textPaint.measureText(selTxt)
+                val selRect = RectF(p.x - sw / 2 - 14f, p.y + 24f, p.x + sw / 2 + 14f, p.y + 66f)
+                canvas.drawRoundRect(selRect, 12f, 12f, textBgPaint)
+                canvas.drawText(selTxt, p.x - sw / 2, p.y + 56f, textPaint)
             }
         }
     }

@@ -1120,36 +1120,75 @@ internal fun MainActivity.renderAchievementsSection() {
 
     container.addView(label(tr("🔥 TOP 5 VELOCIDAD PUNTA", "🔥 TOP 5 PEAK SPEED"), 16f, "#F43F5E", true).apply { setPadding(0, 0, 0, 14) })
 
-    val bestTripPerCar = mutableMapOf<Long, Pair<Int, JSONObject>>()
-    for (i in 0 until allTrips.length()) {
-        val tr = allTrips.getJSONObject(i)
-        val cId = tr.optLong("carId", -1L)
-        val spd = tr.optDouble("maxSpeedKmh", 0.0)
-        val cur = bestTripPerCar[cId]
-        if (cur == null || spd > cur.second.optDouble("maxSpeedKmh", 0.0)) bestTripPerCar[cId] = Pair(i, tr)
+    // TOP 5 de todos los viajes por velocidad punta (un mismo vehículo puede repetir)
+    val topRecords = (0 until allTrips.length())
+        .map { i -> Pair(i, allTrips.getJSONObject(i)) }
+        .filter { it.second.optDouble("maxSpeedKmh", 0.0) > 0.0 }
+        .sortedByDescending { it.second.optDouble("maxSpeedKmh", 0.0) }
+        .take(5)
+
+    val openRecord: (Pair<Int, JSONObject>) -> Unit = { rec ->
+        selectedGarageCarId = rec.second.optLong("carId", -1L)
+        highlightedTripId = rec.second.optLong("id", -1L)
+        showSection(1)
+        showTripMapAndEditDialog(rec.first, rec.second) { renderGarageSection() }
     }
 
-    val topRecords = bestTripPerCar.values.sortedByDescending { it.second.optDouble("maxSpeedKmh", 0.0) }.take(5)
     if (topRecords.isEmpty()) {
         container.addView(label(tr("Sin récords todavía.", "No records yet."), 13f, "#64748B").apply { setPadding(0, 0, 0, 20) })
     } else {
-        topRecords.forEachIndexed { idx, pair ->
-            val tripIdx = pair.first
-            val trip = pair.second
+        // ---- PODIO (orden visual: 2º, 1º, 3º) ----
+        val medals = listOf("🥇", "🥈", "🥉")
+        val medalColors = listOf("#FBBF24", "#CBD5E1", "#D97706")
+        val pedestalHeights = listOf(210, 150, 110)
+        val podium = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+        }
+        listOf(1, 0, 2).filter { it < topRecords.size }.forEach { rank ->
+            val rec = topRecords[rank]
+            val trip = rec.second
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6; rightMargin = 6 }
+                setOnClickListener { openRecord(rec) }
+            }
+            col.addView(label(medals[rank], if (rank == 0) 36f else 28f, medalColors[rank], true).apply { gravity = Gravity.CENTER })
+            col.addView(label(String.format("%.0f", trip.optDouble("maxSpeedKmh", 0.0)), if (rank == 0) 28f else 23f, medalColors[rank], true).apply { gravity = Gravity.CENTER })
+            col.addView(label("km/h", 11f, "#94A3B8").apply { gravity = Gravity.CENTER })
+            col.addView(label(trip.optString("carName", "Vehículo"), 12f, "#F8FAFC", true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, 6, 0, 2)
+            })
+            col.addView(label(trip.optString("date"), 10f, "#64748B").apply { gravity = Gravity.CENTER })
+            val pedestal = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = roundedBox("#161F30", 20f, medalColors[rank], 3)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, pedestalHeights[rank]).apply { topMargin = 10 }
+            }
+            pedestal.addView(label("${rank + 1}", 34f, medalColors[rank], true).apply { gravity = Gravity.CENTER })
+            col.addView(pedestal)
+            podium.addView(col)
+        }
+        container.addView(podium)
+
+        // ---- 4º y 5º en lista ----
+        topRecords.drop(3).forEachIndexed { i, rec ->
+            val trip = rec.second
             val recCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = roundedBox("#161F30", 26f, "#26334D")
                 setPadding(24, 18, 24, 18)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
-                setOnClickListener {
-                    selectedGarageCarId = trip.optLong("carId", -1L)
-                    highlightedTripId = trip.optLong("id", -1L)
-                    showSection(1)
-                    showTripMapAndEditDialog(tripIdx, trip) { renderGarageSection() }
-                }
+                setOnClickListener { openRecord(rec) }
             }
-            recCard.addView(label("#${idx + 1}", 19f, "#FBBF24", true).apply { setPadding(0, 0, 24, 0) })
+            recCard.addView(label("#${i + 4}", 19f, "#94A3B8", true).apply { setPadding(0, 0, 24, 0) })
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
             col.addView(label("${trip.optString("carName", "Vehículo")} — ${String.format("%.0f", trip.optDouble("maxSpeedKmh", 0.0))} km/h", 15f, "#F8FAFC", true))
             col.addView(label("${trip.optString("date")} • ${String.format("%.2f", trip.optDouble("distanceKm", 0.0))} km", 12f, "#38BDF8"))
@@ -1536,6 +1575,8 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
     val tripIsBike = tripJson.optBoolean("isBike", isCarBike(tripJson.optLong("carId", -1L)))
     val lit = (dist / 100.0) * cons
     var dialogHeatmap = true
+    var selPoint: GeoPoint? = null
+    var selSpeed = 0.0
 
     val summaryTop = if (tripIsBike) {
         "🚵 ${String.format("%.2f", dist)} km   •   ⚡ ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   •   🔴 ${tr("Punta", "Peak")}: ${String.format("%.0f", maxSpd)} km/h"
@@ -1561,7 +1602,9 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
         isHeatmap = { dialogHeatmap },
         isBikeMode = { tripIsBike },
         getMaxPt = { maxPt },
-        getMaxSpd = { maxSpd }
+        getMaxSpd = { maxSpd },
+        getSelPt = { selPoint },
+        getSelSpd = { selSpeed }
     ))
     box.addView(detailMap)
 
@@ -1588,7 +1631,16 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
         speeds = if (routeSpds.isNotEmpty()) routeSpds else listOf(avgSpd, maxSpd),
         altitudes = routeAlts,
         totalDistKm = dist,
-        isBike = tripIsBike
+        isBike = tripIsBike,
+        onSelectSpeed = { idx, spd ->
+            if (idx in geoPoints.indices) {
+                val gp = geoPoints[idx]
+                selPoint = gp
+                selSpeed = spd
+                detailMap.controller.setCenter(gp)
+                detailMap.invalidate()
+            }
+        }
     ))
     box.addView(createDynamicTelemetryCard(tripJson))
 

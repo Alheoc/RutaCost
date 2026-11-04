@@ -28,6 +28,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
@@ -172,8 +173,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Gesto/botón ATRÁS: subpantalla -> pantalla anterior; sección secundaria -> Ruta principal; principal -> salir
+    internal val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            when {
+                isPickingStagePoints -> {
+                    isPickingStagePoints = false
+                    tempStageStartPt = null
+                    tempStageEndPt = null
+                    tempRoadPoints = emptyList()
+                    Toast.makeText(this@MainActivity, tr("Marcado de tramo cancelado", "Stage marking cancelled"), Toast.LENGTH_SHORT).show()
+                    renderStagesSection()
+                }
+                currentSection != 0 -> showSection(0)
+                else -> {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backCallback)
         Configuration.getInstance().userAgentValue = packageName
         idleLocationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
@@ -998,6 +1021,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        backCallback.isEnabled = true
         mapView?.onResume()
         stageMap?.onResume()
         startIdleLocationUpdates()

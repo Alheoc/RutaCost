@@ -247,7 +247,9 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             } else {
                 stationarySec = 0
             }
-        } else {
+        } else if (isAutoPaused) {
+            // Solo la AUTO-PAUSA se reanuda sola al volver a moverse.
+            // Una pausa manual decidida por el usuario NUNCA se desactiva sola.
             if (currentSpeedKmh >= 3.0) {
                 movingResumeSec++
                 if (movingResumeSec >= 10) {
