@@ -1718,6 +1718,61 @@ internal fun MainActivity.closePlannerSubscreen() {
     showSection(currentSection)
 }
 
+internal fun MainActivity.showAddressSearchResultsDialog(queryText: String, results: List<SearchedPlaceResult>) {
+    val act = this
+    val titles = results.map { "📍 ${it.displayName}" }.toTypedArray()
+
+    AlertDialog.Builder(act)
+        .setTitle(tr("🔍 Resultados para '$queryText'", "🔍 Results for '$queryText'"))
+        .setItems(titles) { _, which ->
+            val chosen = results[which]
+            val chosenPt = GeoPoint(chosen.lat, chosen.lon)
+            val shortName = chosen.displayName.split(",").firstOrNull()?.trim()?.take(35) ?: queryText
+
+            val options = arrayOf(
+                tr("🏁 Fijar como Destino (B) y calcular ruta", "🏁 Set as Destination (B) & calculate route"),
+                tr("🟢 Fijar como Origen (A)", "🟢 Set as Origin (A)"),
+                tr("🟡 Añadir como Checkpoint intermedio (+CP)", "🟡 Add as intermediate Checkpoint (+CP)"),
+                tr("⭐ Guardar en mis Puntos Guardados", "⭐ Save to my Saved Points")
+            )
+            AlertDialog.Builder(act)
+                .setTitle("📍 $shortName")
+                .setItems(options) { _, actionIdx ->
+                    when (actionIdx) {
+                        0 -> {
+                            plannerDestPt = chosenPt
+                            calculatePlannedRouteOsrm()
+                        }
+                        1 -> {
+                            plannerOriginPt = chosenPt
+                            if (plannerDestPt != null) calculatePlannedRouteOsrm() else renderPlannerSubscreen()
+                        }
+                        2 -> {
+                            plannerCheckpoints.add(chosenPt)
+                            if (plannerDestPt != null) calculatePlannedRouteOsrm() else renderPlannerSubscreen()
+                        }
+                        3 -> {
+                            val arr = getSavedPlacesArray()
+                            arr.put(JSONObject().apply {
+                                put("id", System.currentTimeMillis())
+                                put("name", shortName)
+                                put("lat", chosen.lat)
+                                put("lon", chosen.lon)
+                            })
+                            saveSavedPlacesArray(arr)
+                            selectedSavedPlaceIdx = arr.length() - 1
+                            Toast.makeText(act, tr("⭐ Guardado: $shortName", "⭐ Saved: $shortName"), Toast.LENGTH_SHORT).show()
+                            renderPlannerSubscreen()
+                        }
+                    }
+                }
+                .setNegativeButton(tr("Cancelar", "Cancel"), null)
+                .show()
+        }
+        .setNegativeButton(tr("Cerrar", "Close"), null)
+        .show()
+}
+
 internal fun MainActivity.promptSaveNewPlaceDialog(pt: GeoPoint) {
     val act = this
     val input = EditText(act).apply { hint = tr("Ej. Trabajo, Casa, Jarama...", "E.g. Work, Home, Track...") }
@@ -1850,6 +1905,52 @@ internal fun MainActivity.renderPlannerSubscreen() {
         }.apply { textSize = 11f; setPadding(16, 10, 16, 10) })
         container.addView(learnCard)
     }
+
+    // BUSCADOR DE UBICACIONES POR DIRECCIÓN ESCRITA (GEOCODER + NOMINATIM OSM)
+    val searchCard = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 26f, "#38BDF8", 2)
+        setPadding(20, 16, 20, 16)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+    }
+    searchCard.addView(label(tr("🔍 BUSCAR UBICACIÓN POR DIRECCIÓN ESCRITA", "🔍 SEARCH LOCATION BY WRITTEN ADDRESS"), 12f, "#38BDF8", true))
+
+    val searchInputRow = LinearLayout(act).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
+    }
+    val etSearchAddress = EditText(act).apply {
+        hint = tr("Ej: Calle Alcalá 50 Madrid, Circuito del Jarama...", "E.g. Gran Via Madrid, Airport...")
+        setTextColor(Color.parseColor("#F8FAFC"))
+        setHintTextColor(Color.parseColor("#64748B"))
+        textSize = 13f
+        background = roundedBox("#0F172A", 18f, "#26334D")
+        setPadding(20, 14, 20, 14)
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+    }
+    val btnDoSearch = modernButton(tr("🔍 Buscar", "🔍 Search"), "#38BDF8", "#0B0F19") {
+        val q = etSearchAddress.text.toString().trim()
+        if (q.isEmpty()) {
+            Toast.makeText(act, tr("Escribe una dirección, calle o lugar primero", "Type an address, street or place first"), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(act, tr("🔎 Buscando '$q'...", "🔎 Searching '$q'..."), Toast.LENGTH_SHORT).show()
+            searchAddressLocations(q) { foundList ->
+                if (foundList.isEmpty()) {
+                    Toast.makeText(act, tr("No se encontraron resultados para '$q'", "No results found for '$q'"), Toast.LENGTH_LONG).show()
+                } else {
+                    showAddressSearchResultsDialog(q, foundList)
+                }
+            }
+        }
+    }.apply {
+        textSize = 12f
+        setPadding(22, 16, 22, 16)
+    }
+    searchInputRow.addView(etSearchAddress)
+    searchInputRow.addView(btnDoSearch)
+    searchCard.addView(searchInputRow)
+    container.addView(searchCard)
 
     // DESPLEGABLE DE PUNTOS GUARDADOS Y CHECKPOINTS
     val savedPlaces = getSavedPlacesArray()

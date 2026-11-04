@@ -711,63 +711,223 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
     )
 }
 
+internal data class SearchedPlaceResult(
+    val displayName: String,
+    val lat: Double,
+    val lon: Double
+)
+
+internal fun MainActivity.searchAddressLocations(queryText: String, onResults: (List<SearchedPlaceResult>) -> Unit) {
+    val act = this
+    val cleanQuery = queryText.trim()
+    if (cleanQuery.isEmpty()) {
+        onResults(emptyList())
+        return
+    }
+    Thread {
+        val list = mutableListOf<SearchedPlaceResult>()
+        // 1. Intentar con Geocoder nativo de Android si está disponible
+        try {
+            if (android.location.Geocoder.isPresent()) {
+                val geocoder = android.location.Geocoder(act, Locale.getDefault())
+                @Suppress("DEPRECATION")
+                val addresses = geocoder.getFromLocationName(cleanQuery, 5)
+                if (addresses != null) {
+                    for (addr in addresses) {
+                        if (addr.hasLatitude() && addr.hasLongitude()) {
+                            val lines = (0..addr.maxAddressLineIndex).mapNotNull { addr.getAddressLine(it) }
+                            val title = if (lines.isNotEmpty()) lines.joinToString(", ") else (addr.featureName ?: cleanQuery)
+                            list.add(SearchedPlaceResult(title, addr.latitude, addr.longitude))
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        // 2. Respaldo y ampliación con Nominatim (OpenStreetMap) para calles, ciudades y PDI
+        if (list.isEmpty()) {
+            try {
+                val encoded = java.net.URLEncoder.encode(cleanQuery, "UTF-8")
+                val url = URL("https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&q=$encoded")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "${act.packageName}/2.6")
+                    setRequestProperty("Accept-Language", if (act.isEn) "en" else "es")
+                }
+                val arr = JSONArray(conn.inputStream.bufferedReader().readText())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val lat = obj.optString("lat", "").toDoubleOrNull()
+                    val lon = obj.optString("lon", "").toDoubleOrNull()
+                    val name = obj.optString("display_name", cleanQuery)
+                    if (lat != null && lon != null) {
+                        list.add(SearchedPlaceResult(name, lat, lon))
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        act.runOnUiThread { onResults(list) }
+    }.start()
+}
+
+// Distancia perpendicular mínima (en metros) desde un punto (rLat, rLon) al segmento de carretera A -> B
+internal fun distancePointToSegmentMeters(
+    rLat: Double, rLon: Double,
+    aLat: Double, aLon: Double,
+    bLat: Double, bLon: Double
+): Double {
+    val cosLat = kotlin.math.cos(Math.toRadians((aLat + bLat) * 0.5)).coerceAtLeast(0.2)
+    val ax = 0.0
+    val ay = 0.0
+    val bx = (bLon - aLon) * cosLat * 111320.0
+    val by = (bLat - aLat) * 111320.0
+    val px = (rLon - aLon) * cosLat * 111320.0
+    val py = (rLat - aLat) * 111320.0
+
+    val dx = bx - ax
+    val dy = by - ay
+    val lenSq = dx * dx + dy * dy
+    val t = if (lenSq > 0.0001) ((px * dx + py * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+    val projX = ax + t * dx
+    val projY = ay + t * dy
+    val ex = px - projX
+    val ey = py - projY
+    return kotlin.math.sqrt(ex * ex + ey * ey)
+}
+
+internal fun isRadarAlongRoute(rLat: Double, rLon: Double, routePts: List<GeoPoint>, thresholdMeters: Double = 85.0): Boolean {
+    if (routePts.isEmpty()) return false
+    if (routePts.size == 1) {
+        val d = FloatArray(1)
+        Location.distanceBetween(rLat, rLon, routePts[0].latitude, routePts[0].longitude, d)
+        return d[0] <= thresholdMeters
+    }
+    for (i in 0 until routePts.size - 1) {
+        val p1 = routePts[i]
+        val p2 = routePts[i + 1]
+        // Descarte rápido por caja del segmento (~1.5 km margen) antes de proyectar
+        val minLat = minOf(p1.latitude, p2.latitude) - 0.002
+        val maxLat = maxOf(p1.latitude, p2.latitude) + 0.002
+        val minLon = minOf(p1.longitude, p2.longitude) - 0.002
+        val maxLon = maxOf(p1.longitude, p2.longitude) + 0.002
+        if (rLat in minLat..maxLat && rLon in minLon..maxLon) {
+            if (distancePointToSegmentMeters(rLat, rLon, p1.latitude, p1.longitude, p2.latitude, p2.longitude) <= thresholdMeters) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): List<RouteRadarItem> {
     if (routePts.size < 2) return emptyList()
     val results = mutableListOf<RouteRadarItem>()
-    try {
+
+    // Construimos cajas envolventes (chunks de hasta ~35 km) a lo largo de la ruta para no saturar Overpass en viajes largos
+    val chunkSize = (routePts.size / 4).coerceAtLeast(60)
+    val bboxes = mutableListOf<String>()
+    var startIdx = 0
+    while (startIdx < routePts.size) {
+        val endIdx = (startIdx + chunkSize).coerceAtMost(routePts.size)
+        val sub = routePts.subList(startIdx, endIdx)
         var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
-        for (p in routePts) {
+        for (p in sub) {
             if (p.latitude < minLat) minLat = p.latitude
             if (p.latitude > maxLat) maxLat = p.latitude
             if (p.longitude < minLon) minLon = p.longitude
             if (p.longitude > maxLon) maxLon = p.longitude
         }
-        val pad = 0.008
-        val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLat - pad, minLon - pad, maxLat + pad, maxLon + pad)
-        val query = "[out:json][timeout:8];(node['highway'='speed_camera']($bbox);node['enforcement'='maxspeed']($bbox);node['enforcement'='traffic_signals']($bbox););out body;"
-        val url = URL("https://overpass-api.de/api/interpreter?data=" + java.net.URLEncoder.encode(query, "UTF-8"))
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 7000
-            readTimeout = 7000
-            setRequestProperty("User-Agent", packageName)
-        }
-        val root = JSONObject(conn.inputStream.bufferedReader().readText())
-        val elements = root.optJSONArray("elements") ?: return emptyList()
-        val dBuf = FloatArray(1)
-        val step = (routePts.size / 120).coerceAtLeast(1)
+        val pad = 0.006
+        bboxes.add(String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLat - pad, minLon - pad, maxLat + pad, maxLon + pad))
+        if (endIdx == routePts.size) break
+        startIdx = endIdx - 1
+    }
 
-        for (i in 0 until elements.length()) {
-            val el = elements.getJSONObject(i)
-            val rLat = el.optDouble("lat", 0.0)
-            val rLon = el.optDouble("lon", 0.0)
-            if (rLat == 0.0 && rLon == 0.0) continue
+    val unionParts = bboxes.joinToString("") { box ->
+        "node['highway'='speed_camera']($box);" +
+        "node['enforcement'='maxspeed']($box);" +
+        "node['enforcement'='average_speed']($box);" +
+        "node['enforcement'='traffic_signals']($box);" +
+        "node['man_made'='monitoring_station']['monitoring:traffic'='yes']($box);" +
+        "relation['type'='enforcement']($box);"
+    }
+    val query = "[out:json][timeout:14];($unionParts);out center;"
 
-            // Filtrar estrictamente solo los radares que caen dentro de la ruta planificada (<= 65 m de la vía)
-            var onRoute = false
-            for (k in routePts.indices step step) {
-                val rp = routePts[k]
-                Location.distanceBetween(rLat, rLon, rp.latitude, rp.longitude, dBuf)
-                if (dBuf[0] <= 65f) {
-                    onRoute = true
+    val endpoints = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://lz4.overpass-api.de/api/interpreter"
+    )
+
+    var responseText: String? = null
+    for (ep in endpoints) {
+        try {
+            val url = URL("$ep?data=" + java.net.URLEncoder.encode(query, "UTF-8"))
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 9000
+                readTimeout = 11000
+                setRequestProperty("User-Agent", "${packageName}/2.6")
+            }
+            if (conn.responseCode in 200..299) {
+                val txt = conn.inputStream.bufferedReader().readText()
+                if (txt.contains(""elements"")) {
+                    responseText = txt
                     break
                 }
             }
-            if (!onRoute) continue
+        } catch (_: Exception) {}
+    }
+
+    if (responseText == null) return emptyList()
+
+    try {
+        val root = JSONObject(responseText)
+        val elements = root.optJSONArray("elements") ?: return emptyList()
+
+        for (i in 0 until elements.length()) {
+            val el = elements.getJSONObject(i)
+            val centerObj = el.optJSONObject("center")
+            val rLat = el.optDouble("lat", centerObj?.optDouble("lat", 0.0) ?: 0.0)
+            val rLon = el.optDouble("lon", centerObj?.optDouble("lon", 0.0) ?: 0.0)
+            if (rLat == 0.0 && rLon == 0.0) continue
+
+            // Filtrar usando distancia perpendicular exacta a cualquier segmento de la carretera (<= 85 m para cubrir pórticos y vías de servicio de autovía)
+            if (!isRadarAlongRoute(rLat, rLon, routePts, 85.0)) continue
 
             val tags = el.optJSONObject("tags")
             val enf = tags?.optString("enforcement", "") ?: ""
             val hwy = tags?.optString("highway", "") ?: ""
             val maxSpdStr = tags?.optString("maxspeed", "") ?: ""
-            val maxSpd = maxSpdStr.filter { it.isDigit() }.toIntOrNull() ?: 90
+            val maxSpd = maxSpdStr.filter { it.isDigit() }.toIntOrNull()
+                ?: inferRouteRoadSpeedLimitAt(rLat, rLon, routePts)
+
             val type = if (enf == "traffic_signals" || hwy == "traffic_signals") "RED_LIGHT" else "SPEED"
             val id = "${el.optLong("id", i.toLong())}"
-            if (results.none { it.id == id }) {
+            // Evitar duplicados muy próximos (< 35m del mismo tipo, p. ej. nodo + relación enforcement en el mismo pórtico)
+            val dDup = FloatArray(1)
+            val isDuplicate = results.any { existing ->
+                Location.distanceBetween(rLat, rLon, existing.lat, existing.lon, dDup)
+                existing.type == type && dDup[0] < 35f
+            }
+            if (!isDuplicate) {
                 results.add(RouteRadarItem(id, rLat, rLon, type, maxSpd))
             }
         }
     } catch (_: Exception) {}
     return results
+}
+
+internal fun MainActivity.inferRouteRoadSpeedLimitAt(lat: Double, lon: Double, routePts: List<GeoPoint>): Int {
+    // Si la etiqueta OSM no especifica maxspeed numérico, estimamos por el tipo predominante de ruta
+    return when {
+        plannerHwyKm >= plannerUrbanKm && plannerHwyKm >= plannerSecKm -> 120
+        plannerSecKm >= plannerUrbanKm -> 90
+        else -> 50
+    }
 }
 
 internal fun MainActivity.checkRadarProximityAlerts(userPt: GeoPoint) {
