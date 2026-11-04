@@ -1528,19 +1528,7 @@ internal fun MainActivity.renderSettingsSection() {
         setPadding(20, 18, 20, 18)
     }
     signatureBox.addView(label("Autor: @Alheoc", 15f, "#38BDF8", true).apply { gravity = Gravity.CENTER })
-    signatureBox.addView(label("Alejandro Herrera", 14f, "#F8FAFC", true).apply { gravity = Gravity.CENTER; setPadding(0, 2, 0, 14) })
-
-    val btnToggleUI = modernButton(
-        if (isModernHud) tr("✨ Interfaz: Cockpit HUD 2026 (ON) — Toca para Clásica", "✨ UI: Cockpit HUD 2026 (ON) — Tap for Classic")
-        else tr("📟 Interfaz: Clásica (OFF) — Toca para Cockpit HUD 2026", "📟 UI: Classic (OFF) — Tap for Cockpit HUD 2026"),
-        if (isModernHud) "#10B981" else "#F59E0B",
-        "#0B0F19"
-    ) {
-        isModernHud = !isModernHud
-        prefs.edit().putBoolean("ui_modern_hud", isModernHud).apply()
-        rebuildEntireUI(0)
-    }
-    signatureBox.addView(btnToggleUI)
+    signatureBox.addView(label("Alejandro Herrera", 14f, "#F8FAFC", true).apply { gravity = Gravity.CENTER; setPadding(0, 2, 0, 4) })
     aboutCard.addView(signatureBox)
 
     container.addView(aboutCard)
@@ -1711,37 +1699,22 @@ internal fun MainActivity.openPlannerSubscreen() {
     if (plannerOriginPt == null) {
         plannerOriginPt = currentUserGeoPoint ?: TrackService.currentGeoPoint ?: GeoPoint(40.4168, -3.7038)
     }
-    if (isModernHud) {
-        viewMapContainer?.visibility = View.GONE
-        (viewGarageContainer?.parent as? View)?.visibility = View.GONE
-        (viewStagesContainer?.parent as? View)?.visibility = View.GONE
-        (viewAchievementsContainer?.parent as? View)?.visibility = View.GONE
-        (viewProfileContainer?.parent as? View)?.visibility = View.GONE
-        (viewSettingsContainer?.parent as? View)?.visibility = View.GONE
-        (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
-        viewPlannerContainer?.visibility = View.VISIBLE
-    } else {
-        viewMapContainer?.visibility = View.GONE
-        viewGarageContainer?.visibility = View.GONE
-        viewStagesContainer?.visibility = View.GONE
-        viewAchievementsContainer?.visibility = View.GONE
-        viewProfileContainer?.visibility = View.GONE
-        viewSettingsContainer?.visibility = View.GONE
-        (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
-        viewPlannerContainer?.visibility = View.VISIBLE
-    }
+    viewMapContainer?.visibility = View.GONE
+    (viewGarageContainer?.parent as? View)?.visibility = View.GONE
+    (viewStagesContainer?.parent as? View)?.visibility = View.GONE
+    (viewAchievementsContainer?.parent as? View)?.visibility = View.GONE
+    (viewProfileContainer?.parent as? View)?.visibility = View.GONE
+    (viewSettingsContainer?.parent as? View)?.visibility = View.GONE
+    (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
+    viewPlannerContainer?.visibility = View.VISIBLE
     renderPlannerSubscreen()
 }
 
 internal fun MainActivity.closePlannerSubscreen() {
     isSubscreenPlannerOpen = false
     plannerMapTapMode = 0
-    if (isModernHud) {
-        (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
-        viewPlannerContainer?.visibility = View.GONE
-    } else {
-        viewPlannerContainer?.visibility = View.GONE
-    }
+    (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
+    viewPlannerContainer?.visibility = View.GONE
     showSection(currentSection)
 }
 
@@ -1762,7 +1735,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
     topBar.addView(modernButton(tr("⬅️ Volver", "⬅️ Back"), "#1E293B", "#38BDF8") { closePlannerSubscreen() }.apply {
         setPadding(20, 14, 20, 14)
     })
-    topBar.addView(label(tr("  🧭 PLANIFICADOR A → B E IA", "  🧭 A → B PLANNER & AI"), 16f, "#F8FAFC", true).apply {
+    topBar.addView(label(tr("  🧭 PLANIFICADOR", "  🧭 PLANNER"), 16f, "#F8FAFC", true).apply {
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     })
     container.addView(topBar)
@@ -1776,11 +1749,15 @@ internal fun MainActivity.renderPlannerSubscreen() {
         }
         learnCard.addView(label("🧠 ${getActiveCarName()} — ${tr("Consumo aprendido (${profile.tripsCount} viajes)", "Learned consumption (${profile.tripsCount} trips)")}", 13f, "#38BDF8", true))
         learnCard.addView(label(
-            "🏙️ ${tr("Ciudad", "City")}: ${String.format(Locale.US, "%.1f", profile.urbanL100)} L/100   •   " +
-            "🛣️ ${tr("Secundaria", "Secondary")}: ${String.format(Locale.US, "%.1f", profile.secondaryL100)} L/100   •   " +
-            "🛤️ ${tr("Autovía", "Highway")}: ${String.format(Locale.US, "%.1f", profile.highwayL100)} L/100",
+            "🏙️ ${tr("Ciudad (0-60)", "City (0-60)")}: ${String.format(Locale.US, "%.1f", profile.urbanL100)} L   •   " +
+            "🛣️ ${tr("Secundaria (60-100)", "Sec (60-100)")}: ${String.format(Locale.US, "%.1f", profile.secondaryL100)} L   •   " +
+            "🛤️ ${tr("Autopista (>100)", "Hwy (>100)")}: ${String.format(Locale.US, "%.1f", profile.highwayL100)} L",
             12f, "#FBBF24", true
-        ).apply { setPadding(0, 6, 0, 10) })
+        ).apply { setPadding(0, 6, 0, 4) })
+        learnCard.addView(label(
+            "🛑 ${tr("Historial dinámico", "Dynamic history")}: ${profile.totalBrakes} ${tr("frenazos", "hard brakes")}  •  🚀 ${profile.totalAccels} ${tr("acelerones registrados", "hard accels")}",
+            11f, "#94A3B8"
+        ).apply { setPadding(0, 0, 0, 10) })
 
         learnCard.addView(modernButton(tr("⚙️ Calibrar consumos por tipo de vía", "⚙️ Calibrate road-type consumptions"), "#1E293B", "#F8FAFC") {
             showCalibrateCarConsumptionDialog(activeCarId, profile)
@@ -1841,7 +1818,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
     applyMapDarkMode(pMap)
 
     pMap.overlays.add(createRouteAndMarkersOverlay(
-        isMainMap = true,
+        isMainMap = false,
         getPoints = { plannerRoadPoints },
         getSpeeds = { emptyList() },
         isHeatmap = { false },
@@ -1877,7 +1854,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
     container.addView(pMapFrame)
 
     if (isCalculatingPlanner) {
-        container.addView(label(tr("⏳ Trazando ruta por carretera (OSRM) y clasificando tramos de vía...", "⏳ Tracing road route (OSRM) & classifying road segments..."), 14f, "#FBBF24", true).apply { setPadding(8, 12, 8, 12) })
+        container.addView(label(tr("⏳ Trazando ruta y analizando carreteras conocidas y frenazos...", "⏳ Tracing route & analyzing known roads and braking zones..."), 14f, "#FBBF24", true).apply { setPadding(8, 12, 8, 12) })
     } else if (plannerDistKm > 0.0) {
         val forecastCard = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -1889,11 +1866,25 @@ internal fun MainActivity.renderPlannerSubscreen() {
         val mins = (plannerDurationSec / 60.0).toInt().coerceAtLeast(1)
         forecastCard.addView(label("🏁 ${tr("PREVISIÓN DEL TRAYECTO", "TRIP FORECAST")}: ${String.format(Locale.US, "%.2f", plannerDistKm)} km   •   ⏱️ ~${mins} min", 16f, "#10B981", true))
         forecastCard.addView(label(
-            "🛣️ Mix: 🏙️ ${String.format(Locale.US, "%.1f", plannerUrbanKm)} km Ciudad  •  " +
-            "🛣️ ${String.format(Locale.US, "%.1f", plannerSecKm)} km Secundaria  •  " +
-            "🛤️ ${String.format(Locale.US, "%.1f", plannerHwyKm)} km Autovía",
+            "🛣️ Mix: 🏙️ ${String.format(Locale.US, "%.1f", plannerUrbanKm)} km Ciudad (0-60)  •  " +
+            "🛣️ ${String.format(Locale.US, "%.1f", plannerSecKm)} km Secundaria (60-100)  •  " +
+            "🛤️ ${String.format(Locale.US, "%.1f", plannerHwyKm)} km Autopista (>100)",
             12f, "#38BDF8"
-        ).apply { setPadding(0, 6, 0, 12) })
+        ).apply { setPadding(0, 6, 0, 6) })
+
+        val knownPct = (plannerKnownMatchRatio * 100.0).toInt()
+        val memoryInfo = if (knownPct > 0) {
+            tr(
+                "🛰️ Memoria vial: $knownPct% de esta ruta ya la has recorrido (${plannerDetectedBrakes} zonas de frenada y ${plannerDetectedAccels} aceleraciones detectadas • Ajuste: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100)",
+                "🛰️ Road memory: $knownPct% of this route already driven (${plannerDetectedBrakes} braking zones & ${plannerDetectedAccels} accel zones • Adj: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100)"
+            )
+        } else {
+            tr(
+                "🆕 Carretera nueva: Aún no has pasado por estos tramos. Cuando circules por aquí, RutaCost recordará tu velocidad real y puntos de frenada.",
+                "🆕 New road: No recorded passes on these segments yet. Once you drive here, RutaCost will learn your speed & braking zones."
+            )
+        }
+        forecastCard.addView(label(memoryInfo, 11f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
 
         if (!bike) {
             val tankPriceInit = parseDoubleSafe(prefs.getString("last_price", "1.55") ?: "1.55").takeIf { it > 0.0 } ?: 1.55
@@ -1926,7 +1917,11 @@ internal fun MainActivity.renderPlannerSubscreen() {
                 val line2En = "📈 And ${String.format(Locale.US, "%.2f", costMarket)} € refueling at current market price (${String.format(Locale.US, "%.3f", pMkt)} €/L)"
                 val line3En = "💧 Estimated fuel: ${String.format(Locale.US, "%.2f", litersNeeded)} L"
 
-                tvCostExplanation.text = tr("$line1Es\n$line2Es\n$line3Es", "$line1En\n$line2En\n$line3En")
+                tvCostExplanation.text = tr("$line1Es
+$line2Es
+$line3Es", "$line1En
+$line2En
+$line3En")
             }
 
             val watcher = object : TextWatcher {
@@ -1956,10 +1951,16 @@ internal fun MainActivity.renderPlannerSubscreen() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
         }
         guideBtnsRow.addView(modernButton(tr("🧭 Fijar Trazado como Guía en Mapa Principal", "🧭 Pin Route as Guide on Main Map"), "#A855F7", "#FFFFFF") {
-            activeGuideRoutePoints = plannerRoadPoints
-            Toast.makeText(act, tr("Trazado fijado en el Mapa Principal", "Route pinned on Main Map"), Toast.LENGTH_SHORT).show()
-            closePlannerSubscreen()
+            val ptsCopy = plannerRoadPoints.toList()
+            activeGuideRoutePoints = ptsCopy
+            showSection(0)
+            if (ptsCopy.isNotEmpty()) {
+                val midPt = ptsCopy[ptsCopy.size / 2]
+                mapView?.controller?.setZoom(13.8)
+                mapView?.controller?.animateTo(midPt)
+            }
             mapView?.invalidate()
+            Toast.makeText(act, tr("🟣 Guía activa en el Mapa Principal", "🟣 Guide active on Main Map"), Toast.LENGTH_SHORT).show()
         }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } })
 
         if (activeGuideRoutePoints.isNotEmpty()) {
@@ -1981,11 +1982,11 @@ internal fun MainActivity.showCalibrateCarConsumptionDialog(carId: Long, current
     val inSec = EditText(act).apply { setText(String.format(Locale.US, "%.1f", currentProfile.secondaryL100)); inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
     val inHwy = EditText(act).apply { setText(String.format(Locale.US, "%.1f", currentProfile.highwayL100)); inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
 
-    box.addView(TextView(act).apply { text = tr("🏙️ Ciudad (L/100km):", "🏙️ City (L/100km):") })
+    box.addView(TextView(act).apply { text = tr("🏙️ Ciudad 0-60 km/h (L/100km):", "🏙️ City 0-60 km/h (L/100km):") })
     box.addView(inUrban)
-    box.addView(TextView(act).apply { text = tr("🛣️ Carretera Secundaria (L/100km):", "🛣️ Secondary Road (L/100km):"); setPadding(0, 12, 0, 0) })
+    box.addView(TextView(act).apply { text = tr("🛣️ Secundaria 60-100 km/h (L/100km):", "🛣️ Secondary 60-100 km/h (L/100km):"); setPadding(0, 12, 0, 0) })
     box.addView(inSec)
-    box.addView(TextView(act).apply { text = tr("🛤️ Autovía (L/100km):", "🛤️ Highway (L/100km):"); setPadding(0, 12, 0, 0) })
+    box.addView(TextView(act).apply { text = tr("🛤️ Autopista >100 km/h (L/100km):", "🛤️ Highway >100 km/h (L/100km):"); setPadding(0, 12, 0, 0) })
     box.addView(inHwy)
 
     AlertDialog.Builder(act)

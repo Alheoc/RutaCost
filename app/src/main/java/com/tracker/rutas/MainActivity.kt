@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     internal var isEn = false
-    internal var isModernHud = true
     internal var isDarkMap = true
     internal var currentSection = 0
     internal fun tr(es: String, en: String): String = if (isEn) en else es
@@ -91,8 +90,8 @@ class MainActivity : AppCompatActivity() {
     internal var tvDistance: TextView? = null
     internal var tvCost: TextView? = null
     internal var tvCostTitleHud: TextView? = null
-    internal var classicInputsCard: View? = null
     internal var tvLegendMainHud: TextView? = null
+    internal var btnOpenPlannerMain: Button? = null
     internal var tvPauseBanner: TextView? = null
     internal var etConsumption: EditText? = null
     internal var etFuelPrice: EditText? = null
@@ -120,9 +119,12 @@ class MainActivity : AppCompatActivity() {
     internal var plannerHwyKm = 0.0
     internal var plannerExpectedConsL100 = 6.8
     internal var plannerMarketFuelPrice = 1.589
+    internal var plannerKnownMatchRatio = 0.0
+    internal var plannerDetectedBrakes = 0
+    internal var plannerDetectedAccels = 0
+    internal var plannerBrakePenaltyL100 = 0.0
     internal var isCalculatingPlanner = false
     internal var activeGuideRoutePoints = listOf<GeoPoint>()
-    internal var navSpinnerClassic: Spinner? = null
     internal var bottomDockButtons = mutableListOf<LinearLayout>()
 
     internal var recentFilterCarId = -1L
@@ -130,7 +132,6 @@ class MainActivity : AppCompatActivity() {
     internal var selectedAchievementCarId = -1L
     internal var highlightedTripId = -1L
     internal var suppressConsumptionWatcher = false
-    internal var suppressNavSpinner = false
 
     internal var selectedStageIdx = 0
     internal var selectedRivalRunIdx = 0
@@ -225,7 +226,6 @@ class MainActivity : AppCompatActivity() {
         idleLocationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
-        isModernHud = prefs.getBoolean("ui_modern_hud", true)
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
 
         rootFrame = FrameLayout(this).apply {
@@ -246,11 +246,7 @@ class MainActivity : AppCompatActivity() {
         rootFrame.removeAllViews()
         bottomDockButtons.clear()
 
-        if (isModernHud) {
-            buildModernCockpitUI()
-        } else {
-            buildClassicUI()
-        }
+        buildModernCockpitUI()
 
         showSection(currentSection)
         mapView?.onResume()
@@ -384,7 +380,8 @@ class MainActivity : AppCompatActivity() {
             isHeatmap = { mainMapHeatmapMode },
             isBikeMode = { if (TrackService.isTracking) isActiveVehicleBike() else savedRouteIsBike },
             getMaxPt = { if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint },
-            getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal }
+            getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal },
+            getGuidePoints = { activeGuideRoutePoints }
         ))
         mapView = mView
         applyMapDarkMode(mView)
@@ -493,7 +490,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnOpenPlanner = Button(this@MainActivity).apply {
-            text = if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Planificador ✓", "🧭 Planner ✓") else tr("🧭 Planificador", "🧭 Planner")
+            text = if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
             textSize = 12f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
@@ -503,6 +500,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { openPlannerSubscreen() }
         }
+        btnOpenPlannerMain = btnOpenPlanner
 
         actionsRow.addView(btnHeatQuick)
         actionsRow.addView(btnCenterQuick)
@@ -611,225 +609,31 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    // =========================================================================================
-    // 2. INTERFAZ CLÁSICA
-    // =========================================================================================
-
-    internal fun buildClassicUI() {
-        val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val rootScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0F19"))
-            isFillViewport = true
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-        val masterLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 28, 32, 64)
-        }
-
-        val headerBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox("#161F30", 34f, "#26334D")
-            setPadding(28, 20, 24, 20)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 24 }
-        }
-        headerBar.addView(label("🚘 RutaCost", 19f, "#38BDF8", true).apply { setPadding(0, 0, 20, 0) })
-        val spNav = Spinner(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            adapter = createModernSpinnerAdapter(listOf(
-                tr("📍 Mapa en Vivo", "📍 Live Map"),
-                tr("🚗 Garaje e Historial", "🚗 Garage & History"),
-                tr("🏁 Tramos (Time Attack)", "🏁 Stages (Time Attack)"),
-                tr("🏆 Logros y Top 5", "🏆 Trophies & Top 5"),
-                tr("👤 Perfil y Gastos", "👤 Profile & Expenses"),
-                tr("⚙️ Ajustes", "⚙️ Settings")
-            ))
-            setSelection(currentSection)
-        }
-        navSpinnerClassic = spNav
-        headerBar.addView(spNav)
-        masterLayout.addView(headerBar)
-
-        val mapClassic = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        viewMapContainer = mapClassic
-        viewGarageContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val stagesClassic = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        viewStagesContainer = stagesClassic
-        viewAchievementsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        viewProfileContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        viewSettingsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        viewPlannerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-
-        val carBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox("#161F30", 28f, "#26334D")
-            setPadding(24, 14, 20, 14)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
-        }
-        activeCarSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        carBar.addView(label(tr("Vehículo:", "Vehicle:"), 13f, "#94A3B8", true).apply { setPadding(0, 0, 12, 0) })
-        carBar.addView(activeCarSpinner)
-        carBar.addView(modernButton(
-            if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Planificador ✓", "🧭 Planner ✓") else tr("🧭 Planificador", "🧭 Planner"),
-            if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#1E293B",
-            if (activeGuideRoutePoints.isNotEmpty()) "#0B0F19" else "#38BDF8"
-        ) { openPlannerSubscreen() }.apply {
-            textSize = 12f
-            setPadding(18, 12, 18, 12)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 8 }
-        })
-        carBar.addView(modernButton(tr("+ Nuevo", "+ New"), "#38BDF8", "#0B0F19") { showAddCarDialog() }.apply {
-            textSize = 12f
-            setPadding(18, 12, 18, 12)
-        })
-        mapClassic.addView(carBar)
-
-        val mView = MapView(this).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            controller.setZoom(15.5)
-            controller.setCenter(currentUserGeoPoint ?: GeoPoint(40.4168, -3.7038))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 580).apply { bottomMargin = 12 }
-        }
-        lockMapTouchScroll(mView)
-        mView.overlays.add(createRouteAndMarkersOverlay(
-            isMainMap = true,
-            getPoints = { if (TrackService.isTracking) TrackService.routePoints else savedRoutePoints },
-            getSpeeds = { if (TrackService.isTracking) TrackService.routeSpeeds else savedRouteSpeeds },
-            isHeatmap = { mainMapHeatmapMode },
-            isBikeMode = { if (TrackService.isTracking) isActiveVehicleBike() else savedRouteIsBike },
-            getMaxPt = { if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint },
-            getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal }
-        ))
-        mapView = mView
-        applyMapDarkMode(mView)
-        mapClassic.addView(mView)
-        mapClassic.addView(createInteractiveMapControls(
-            initialHeatmap = mainMapHeatmapMode,
-            isBike = isActiveVehicleBike(),
-            onToggleHeatmap = { en -> mainMapHeatmapMode = en; mapView?.invalidate() },
-            onCenterUser = {
-                val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
-                if (loc != null) { mapView?.controller?.setZoom(16.5); mapView?.controller?.animateTo(loc) }
-            }
-        ))
-
-        tvPauseBanner = label("", 13f, "#0B0F19", true).apply {
-            background = roundedBox("#F59E0B", 22f)
-            gravity = Gravity.CENTER
-            setPadding(18, 14, 18, 14)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10; bottomMargin = 12 }
-        }
-        mapClassic.addView(tvPauseBanner)
-
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tvSpeed = createMetricCardWithTitle(row1, tr("ACTUAL", "SPEED"), "0 km/h", "#38BDF8").second
-        tvMaxSpeed = createMetricCardWithTitle(row1, tr("PUNTA", "PEAK"), "0 km/h", "#F43F5E").second
-        mapClassic.addView(row1)
-
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tvAvgSpeed = createMetricCardWithTitle(row2, tr("MEDIA", "AVERAGE"), "0 km/h", "#F8FAFC").second
-        tvDistance = createMetricCardWithTitle(row2, tr("DISTANCIA", "DISTANCE"), "0.00 km", "#F8FAFC").second
-        mapClassic.addView(row2)
-
-        val inputsCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBox("#161F30", 28f, "#26334D")
-            setPadding(24, 20, 24, 20)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12; bottomMargin = 18 }
-        }
-        classicInputsCard = inputsCard
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        etConsumption = createInputFieldWithLabel(inputRow, tr("Consumo (L/100)", "Cons. (L/100)"), prefs.getString("last_cons", "6.8") ?: "6.8").second
-        etFuelPrice = createInputFieldWithLabel(inputRow, tr("Gasolina (€/L)", "Fuel (€/L)"), prefs.getString("last_price", "1.55") ?: "1.55").second
-        inputsCard.addView(inputRow)
-        tvCost = label("0.00 €", 19f, "#10B981", true).apply { gravity = Gravity.CENTER; setPadding(0, 14, 0, 4) }
-        inputsCard.addView(tvCost)
-        mapClassic.addView(inputsCard)
-
-        val watcher = object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) {
-                if (suppressConsumptionWatcher) return
-                prefs.edit().putString("last_cons", etConsumption?.text.toString()).putString("last_price", etFuelPrice?.text.toString()).apply()
-                updateLiveUI()
-            }
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-        }
-        etConsumption?.addTextChangedListener(watcher)
-        etFuelPrice?.addTextChangedListener(watcher)
-
-        btnPauseResume = modernButton(tr("⏸ Pausar", "⏸ Pause"), "#F59E0B", "#0B0F19") {
-            TrackService.toggleManualPause(); updateLiveUI()
-        }.apply { visibility = View.GONE; layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 } }
-        mapClassic.addView(btnPauseResume)
-
-        btnStartStop = modernButton(tr("▶ INICIAR RUTA", "▶ START ROUTE"), "#10B981", "#0B0F19") { toggleTracking() }.apply { textSize = 16f; setPadding(0, 28, 0, 28) }
-        mapClassic.addView(btnStartStop)
-
-        val filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(4, 34, 4, 14) }
-        filterRow.addView(label(tr("RECIENTES", "RECENT"), 13f, "#94A3B8", true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-        recentFilterSpinner = Spinner(this)
-        filterRow.addView(recentFilterSpinner)
-        mapClassic.addView(filterRow)
-
-        recentHistoryContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        mapClassic.addView(recentHistoryContainer)
-
-        masterLayout.addView(mapClassic)
-        masterLayout.addView(viewGarageContainer)
-        masterLayout.addView(stagesClassic)
-        masterLayout.addView(viewAchievementsContainer)
-        masterLayout.addView(viewProfileContainer)
-        masterLayout.addView(viewSettingsContainer)
-        masterLayout.addView(viewPlannerContainer)
-
-        spNav.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (!suppressNavSpinner) showSection(pos)
-            }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
-        }
-
-        rootScroll.addView(masterLayout)
-        rootFrame.addView(rootScroll)
-    }
-
     internal fun showSection(pos: Int) {
         currentSection = pos
         isSubscreenPlannerOpen = false
         plannerMapTapMode = 0
-        if (isModernHud) {
-            (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
-            viewPlannerContainer?.visibility = View.GONE
-            viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
-            (viewGarageContainer?.parent as? View)?.visibility = if (pos == 1) View.VISIBLE else View.GONE
-            (viewStagesContainer?.parent as? View)?.visibility = if (pos == 2) View.VISIBLE else View.GONE
-            (viewAchievementsContainer?.parent as? View)?.visibility = if (pos == 3) View.VISIBLE else View.GONE
-            (viewProfileContainer?.parent as? View)?.visibility = if (pos == 4) View.VISIBLE else View.GONE
-            (viewSettingsContainer?.parent as? View)?.visibility = if (pos == 5) View.VISIBLE else View.GONE
+        (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
+        viewPlannerContainer?.visibility = View.GONE
+        viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
+        (viewGarageContainer?.parent as? View)?.visibility = if (pos == 1) View.VISIBLE else View.GONE
+        (viewStagesContainer?.parent as? View)?.visibility = if (pos == 2) View.VISIBLE else View.GONE
+        (viewAchievementsContainer?.parent as? View)?.visibility = if (pos == 3) View.VISIBLE else View.GONE
+        (viewProfileContainer?.parent as? View)?.visibility = if (pos == 4) View.VISIBLE else View.GONE
+        (viewSettingsContainer?.parent as? View)?.visibility = if (pos == 5) View.VISIBLE else View.GONE
 
-            bottomDockButtons.forEachIndexed { idx, box ->
-                val active = (idx == pos)
-                val labelTv = box.getChildAt(1) as? TextView
-                labelTv?.setTextColor(Color.parseColor(if (active) "#38BDF8" else "#94A3B8"))
-                box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
-            }
-        } else {
-            (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
-            viewPlannerContainer?.visibility = View.GONE
-            suppressNavSpinner = true
-            navSpinnerClassic?.setSelection(pos)
-            suppressNavSpinner = false
-            viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
-            viewGarageContainer?.visibility = if (pos == 1) View.VISIBLE else View.GONE
-            viewStagesContainer?.visibility = if (pos == 2) View.VISIBLE else View.GONE
-            viewAchievementsContainer?.visibility = if (pos == 3) View.VISIBLE else View.GONE
-            viewProfileContainer?.visibility = if (pos == 4) View.VISIBLE else View.GONE
-            viewSettingsContainer?.visibility = if (pos == 5) View.VISIBLE else View.GONE
+        bottomDockButtons.forEachIndexed { idx, box ->
+            val active = (idx == pos)
+            val labelTv = box.getChildAt(1) as? TextView
+            labelTv?.setTextColor(Color.parseColor(if (active) "#38BDF8" else "#94A3B8"))
+            box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
+        }
+
+        btnOpenPlannerMain?.apply {
+            val hasGuide = activeGuideRoutePoints.size >= 2
+            text = if (hasGuide) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
+            setTextColor(Color.parseColor(if (hasGuide) "#0B0F19" else "#38BDF8"))
+            background = roundedBox(if (hasGuide) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
         }
 
         when (pos) {
@@ -941,7 +745,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun updateButtonState(tracking: Boolean) {
         if (tracking) {
-            btnStartStop?.text = if (isModernHud) tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE") else tr("⏹ FINALIZAR Y GUARDAR", "⏹ FINISH & SAVE")
+            btnStartStop?.text = tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE")
             btnStartStop?.background = roundedBox("#F43F5E", 24f)
             btnStartStop?.setTextColor(Color.WHITE)
             btnPauseResume?.visibility = View.VISIBLE
@@ -963,7 +767,7 @@ class MainActivity : AppCompatActivity() {
         val price = if (bike) 0.0 else parseDoubleSafe(etFuelPrice?.text?.toString() ?: "1.55")
         val lit = (dist / 100.0) * cons
 
-        tvSpeed?.text = if (isModernHud) String.format("%.0f", TrackService.currentSpeedKmh) else "${String.format("%.0f", TrackService.currentSpeedKmh)} km/h"
+        tvSpeed?.text = String.format("%.0f", TrackService.currentSpeedKmh)
         tvMaxSpeed?.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
         tvAvgSpeed?.text = "${String.format("%.1f", avg)} km/h"
         tvDistance?.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
@@ -971,12 +775,10 @@ class MainActivity : AppCompatActivity() {
         if (bike) {
             tvCostTitleHud?.visibility = View.GONE
             tvCost?.visibility = View.GONE
-            classicInputsCard?.visibility = View.GONE
         } else {
             tvCostTitleHud?.visibility = View.VISIBLE
             tvCost?.visibility = View.VISIBLE
-            classicInputsCard?.visibility = View.VISIBLE
-            tvCost?.text = if (isModernHud) "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)" else "${String.format("%.2f", lit * price)} €   •   ${String.format("%.2f", lit)} L"
+            tvCost?.text = "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)"
         }
 
         if (TrackService.isTracking) {

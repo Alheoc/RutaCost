@@ -515,7 +515,8 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
     getEndFlag: (() -> GeoPoint?)? = null,
     onMapTap: ((GeoPoint) -> Unit)? = null,
     getSelPt: (() -> GeoPoint?)? = null,
-    getSelSpd: (() -> Double)? = null
+    getSelSpd: (() -> Double)? = null,
+    getGuidePoints: (() -> List<GeoPoint>)? = null
 ): Overlay {
     return object : Overlay() {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -603,6 +604,35 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 val rect = RectF(p.x - tw / 2 - 14f, p.y - 66f, p.x + tw / 2 + 14f, p.y - 24f)
                 canvas.drawRoundRect(rect, 12f, 12f, textBgPaint)
                 canvas.drawText(txt, p.x - tw / 2, p.y - 34f, textPaint)
+            }
+
+            val guidePts = getGuidePoints?.invoke() ?: emptyList()
+            if (guidePts.size >= 2) {
+                val gp1 = Point()
+                val gp2 = Point()
+                val oldColor = linePaint.color
+                val oldWidth = linePaint.strokeWidth
+                linePaint.color = Color.parseColor("#A855F7")
+                linePaint.strokeWidth = 14f
+                for (i in 0 until guidePts.size - 1) {
+                    map.projection.toPixels(guidePts[i], gp1)
+                    map.projection.toPixels(guidePts[i + 1], gp2)
+                    canvas.drawLine(gp1.x.toFloat(), gp1.y.toFloat(), gp2.x.toFloat(), gp2.y.toFloat(), linePaint)
+                }
+                linePaint.color = oldColor
+                linePaint.strokeWidth = oldWidth
+
+                val ps = Point()
+                map.projection.toPixels(guidePts.first(), ps)
+                canvas.drawCircle(ps.x.toFloat(), ps.y.toFloat(), 17f, borderPaint)
+                canvas.drawCircle(ps.x.toFloat(), ps.y.toFloat(), 12f, startPinPaint)
+                canvas.drawText("🟢 A", ps.x - 24f, ps.y - 24f, textPaint)
+
+                val pe = Point()
+                map.projection.toPixels(guidePts.last(), pe)
+                canvas.drawCircle(pe.x.toFloat(), pe.y.toFloat(), 19f, borderPaint)
+                canvas.drawCircle(pe.x.toFloat(), pe.y.toFloat(), 13f, endPinPaint)
+                canvas.drawText("🏁 Guía B", pe.x - 45f, pe.y - 24f, textPaint)
             }
 
             // Punto elegido tocando la gráfica de velocidad (etiqueta debajo del pin)

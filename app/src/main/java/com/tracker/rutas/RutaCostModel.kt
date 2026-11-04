@@ -488,7 +488,7 @@ internal fun MainActivity.extractRouteAltitudes(tripJson: JSONObject): List<Doub
 internal fun MainActivity.parseDoubleSafe(str: String): Double = str.replace(',', '.').toDoubleOrNull() ?: 0.0
 
 // =========================================================================================
-// FASE 2: CONSUMO APRENDIDO LOCAL POR VÍA Y MOTOR DE CÁLCULO DEL PLANIFICADOR A -> B
+// FASE 2: CONSUMO APRENDIDO POR CARRETERAS RECORRIDAS (0-60 / 60-100 / >100) Y FRENAZOS
 // =========================================================================================
 
 internal data class LearnedCarConsumption(
@@ -496,8 +496,44 @@ internal data class LearnedCarConsumption(
     val secondaryL100: Double,
     val highwayL100: Double,
     val baseL100: Double,
-    val tripsCount: Int
+    val tripsCount: Int,
+    val totalBrakes: Int,
+    val totalAccels: Int
 )
+
+internal data class HistoricalSamplePt(
+    val lat: Double,
+    val lon: Double,
+    val spdKmh: Double,
+    val deltaSpdKmh: Double,
+    val tripCons: Double
+)
+
+internal fun MainActivity.collectCarHistoricalSamples(carId: Long): List<HistoricalSamplePt> {
+    val trips = getTripsArray()
+    val out = mutableListOf<HistoricalSamplePt>()
+    for (i in 0 until trips.length()) {
+        val t = trips.getJSONObject(i)
+        if (t.optLong("carId", -1L) != carId) continue
+        if (t.optBoolean("isBike", false)) continue
+        val cons = t.optDouble("consumption", 6.8).takeIf { it > 0.5 } ?: 6.8
+        val avgSpd = t.optDouble("avgSpeedKmh", 50.0)
+        val pts = t.optJSONArray("points") ?: continue
+        var prevSpd = -1.0
+        for (k in 0 until pts.length()) {
+            val p = pts.getJSONArray(k)
+            val lat = p.optDouble(0, 0.0)
+            val lon = p.optDouble(1, 0.0)
+            val spd = if (p.length() >= 3) p.optDouble(2, avgSpd) else avgSpd
+            val dSpd = if (prevSpd >= 0.0) (spd - prevSpd) else 0.0
+            prevSpd = spd
+            if (lat != 0.0 && lon != 0.0) {
+                out.add(HistoricalSamplePt(lat, lon, spd, dSpd, cons))
+            }
+        }
+    }
+    return out
+}
 
 internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): LearnedCarConsumption {
     val cars = getCarsArray()
@@ -516,15 +552,17 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
         }
     }
 
-    var priorUrban = if (customUrban > 0.0) customUrban else baseEst * 1.24
-    var priorSec = if (customSec > 0.0) customSec else baseEst * 1.03
-    var priorHwy = if (customHwy > 0.0) customHwy else baseEst * 0.90
+    var priorUrban = if (customUrban > 0.0) customUrban else baseEst * 1.25
+    var priorSec = if (customSec > 0.0) customSec else baseEst * 1.02
+    var priorHwy = if (customHwy > 0.0) customHwy else baseEst * 0.88
 
     val trips = getTripsArray()
     var uWeightedSum = 0.0; var uWeight = 0.0
     var sWeightedSum = 0.0; var sWeight = 0.0
     var hWeightedSum = 0.0; var hWeight = 0.0
     var carTrips = 0
+    var globalBrakes = 0
+    var globalAccels = 0
 
     for (i in 0 until trips.length()) {
         val t = trips.getJSONObject(i)
@@ -532,18 +570,27 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
         if (t.optBoolean("isBike", false)) continue
         val dist = t.optDouble("distanceKm", 0.0)
         val cons = t.optDouble("consumption", 0.0)
-        if (dist < 0.3 || cons <= 0.5) continue
+        if (dist < 0.2 || cons <= 0.5) continue
         carTrips++
 
         val avgSpd = t.optDouble("avgSpeedKmh", 50.0)
         val pts = t.optJSONArray("points")
-        if (pts != null && pts.length() >= 4) {
+        if (pts != null && pts.length() >= 3) {
             var uCnt = 0; var sCnt = 0; var hCnt = 0
+            var tripBrakes = 0; var tripAccels = 0
+            var prevSpd = -1.0
             for (k in 0 until pts.length()) {
                 val spd = pts.getJSONArray(k).optDouble(2, avgSpd)
+                if (prevSpd >= 0.0) {
+                    val dSpd = spd - prevSpd
+                    if (dSpd <= -12.0) { tripBrakes++; globalBrakes++ }
+                    else if (dSpd >= 12.0) { tripAccels++; globalAccels++ }
+                }
+                prevSpd = spd
+                // Nuevos rangos: 0-60 Ciudad | 60-100 Secundaria | >100 Autopista
                 when {
-                    spd < 45.0 -> uCnt++
-                    spd <= 88.0 -> sCnt++
+                    spd < 60.0 -> uCnt++
+                    spd <= 100.0 -> sCnt++
                     else -> hCnt++
                 }
             }
@@ -552,28 +599,34 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
             val sRatio = sCnt / totalPts
             val hRatio = hCnt / totalPts
 
-            if (uRatio > 0.45) { uWeightedSum += cons * dist * uRatio; uWeight += dist * uRatio }
-            if (sRatio > 0.35) { sWeightedSum += cons * dist * sRatio; sWeight += dist * sRatio }
-            if (hRatio > 0.35) { hWeightedSum += cons * dist * hRatio; hWeight += dist * hRatio }
+            // Si en ese viaje hubo muchos frenazos/acelerones por km, refleja conducción más agresiva
+            val eventsPerKm = (tripBrakes + tripAccels) / dist.coerceAtLeast(0.5)
+            val dynFactor = (1.0 + (eventsPerKm * 0.015)).coerceIn(0.95, 1.20)
+
+            if (uRatio > 0.25) { uWeightedSum += (cons * dynFactor) * dist * uRatio; uWeight += dist * uRatio }
+            if (sRatio > 0.25) { sWeightedSum += (cons * dynFactor) * dist * sRatio; sWeight += dist * sRatio }
+            if (hRatio > 0.25) { hWeightedSum += (cons * dynFactor) * dist * hRatio; hWeight += dist * hRatio }
         } else {
             when {
-                avgSpd < 42.0 -> { uWeightedSum += cons * dist; uWeight += dist }
-                avgSpd <= 85.0 -> { sWeightedSum += cons * dist; sWeight += dist }
+                avgSpd < 60.0 -> { uWeightedSum += cons * dist; uWeight += dist }
+                avgSpd <= 100.0 -> { sWeightedSum += cons * dist; sWeight += dist }
                 else -> { hWeightedSum += cons * dist; hWeight += dist }
             }
         }
     }
 
-    if (uWeight > 1.0) priorUrban = (priorUrban * 3.0 + (uWeightedSum / uWeight) * uWeight) / (3.0 + uWeight)
-    if (sWeight > 1.0) priorSec = (priorSec * 3.0 + (sWeightedSum / sWeight) * sWeight) / (3.0 + sWeight)
-    if (hWeight > 1.0) priorHwy = (priorHwy * 3.0 + (hWeightedSum / hWeight) * hWeight) / (3.0 + hWeight)
+    if (uWeight > 0.8 && customUrban <= 0.0) priorUrban = (priorUrban * 2.5 + (uWeightedSum / uWeight) * uWeight) / (2.5 + uWeight)
+    if (sWeight > 0.8 && customSec <= 0.0) priorSec = (priorSec * 2.5 + (sWeightedSum / sWeight) * sWeight) / (2.5 + sWeight)
+    if (hWeight > 0.8 && customHwy <= 0.0) priorHwy = (priorHwy * 2.5 + (hWeightedSum / hWeight) * hWeight) / (2.5 + hWeight)
 
     return LearnedCarConsumption(
         urbanL100 = priorUrban.coerceIn(2.0, 25.0),
         secondaryL100 = priorSec.coerceIn(2.0, 22.0),
         highwayL100 = priorHwy.coerceIn(2.0, 20.0),
         baseL100 = baseEst,
-        tripsCount = carTrips
+        tripsCount = carTrips,
+        totalBrakes = globalBrakes,
+        totalAccels = globalAccels
     )
 }
 
@@ -591,7 +644,7 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
         var rPts = listOf<GeoPoint>()
         var totalDistKm = 0.0
         var totalDurSec = 0.0
-        var uKm = 0.0; var sKm = 0.0; var hKm = 0.0
+        var osrmUrbanKm = 0.0; var osrmSecKm = 0.0; var osrmHwyKm = 0.0
 
         try {
             val coordsParam = allWaypoints.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.longitude, it.latitude) }
@@ -625,10 +678,11 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
                             val dKm = st.optDouble("distance", 0.0) / 1000.0
                             val durS = st.optDouble("duration", 1.0).coerceAtLeast(0.5)
                             val spdKmh = (dKm / (durS / 3600.0))
+                            // Rangos base por defecto: 0-60 Ciudad | 60-100 Secundaria | >100 Autopista
                             when {
-                                spdKmh < 45.0 -> uKm += dKm
-                                spdKmh <= 88.0 -> sKm += dKm
-                                else -> hKm += dKm
+                                spdKmh < 60.0 -> osrmUrbanKm += dKm
+                                spdKmh <= 100.0 -> osrmSecKm += dKm
+                                else -> osrmHwyKm += dKm
                             }
                         }
                     }
@@ -642,13 +696,86 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
             Location.distanceBetween(orig.latitude, orig.longitude, dest.latitude, dest.longitude, d)
             totalDistKm = ((d[0] / 1000.0) * 1.22).coerceAtLeast(0.1)
             totalDurSec = (totalDistKm / 65.0) * 3600.0
-            uKm = totalDistKm * 0.25; sKm = totalDistKm * 0.45; hKm = totalDistKm * 0.30
+            osrmUrbanKm = totalDistKm * 0.25; osrmSecKm = totalDistKm * 0.45; osrmHwyKm = totalDistKm * 0.30
+        }
+
+        // Cruce espacial de la ruta con las carreteras por las que ya hemos pasado (radio 95m)
+        val histSamples = act.collectCarHistoricalSamples(act.getActiveCarId())
+        var uKm = 0.0; var sKm = 0.0; var hKm = 0.0
+        var matchedSegments = 0
+        var totalSegments = 0
+        var routeBrakes = 0
+        var routeAccels = 0
+        var weightedSpeedSum = 0.0
+        var weightedDistSum = 0.0
+
+        val stepStride = (rPts.size / 80).coerceAtLeast(1)
+        val dBuf = FloatArray(1)
+        val oSum = (osrmUrbanKm + osrmSecKm + osrmHwyKm).coerceAtLeast(0.01)
+
+        var idx = 0
+        while (idx < rPts.size - 1) {
+            val nextIdx = (idx + stepStride).coerceAtMost(rPts.size - 1)
+            val p1 = rPts[idx]
+            val p2 = rPts[nextIdx]
+            Location.distanceBetween(p1.latitude, p1.longitude, p2.latitude, p2.longitude, dBuf)
+            val segKm = (dBuf[0] / 1000.0).coerceAtLeast(0.005)
+            totalSegments++
+
+            // Buscar puntos históricos cercanos a este tramo de carretera (< 95 m)
+            val nearby = if (histSamples.isNotEmpty()) {
+                histSamples.filter { hp ->
+                    abs(hp.lat - p1.latitude) < 0.0012 && abs(hp.lon - p1.longitude) < 0.0015
+                }
+            } else emptyList()
+
+            if (nearby.isNotEmpty()) {
+                matchedSegments++
+                val realSpd = nearby.map { it.spdKmh }.average()
+                val brakesHere = nearby.count { it.deltaSpdKmh <= -12.0 }
+                val accelsHere = nearby.count { it.deltaSpdKmh >= 12.0 }
+                if (brakesHere > 0) routeBrakes++
+                if (accelsHere > 0) routeAccels++
+
+                weightedSpeedSum += realSpd * segKm
+                weightedDistSum += segKm
+
+                // Clasificar según la velocidad real a la que el conductor circula por esa carretera
+                when {
+                    realSpd < 60.0 -> uKm += segKm
+                    realSpd <= 100.0 -> sKm += segKm
+                    else -> hKm += segKm
+                }
+            } else {
+                uKm += segKm * (osrmUrbanKm / oSum)
+                sKm += segKm * (osrmSecKm / oSum)
+                hKm += segKm * (osrmHwyKm / oSum)
+            }
+            idx = nextIdx
+        }
+
+        // Re-escalar uKm, sKm, hKm para que sumen exactamente totalDistKm
+        val rawMix = (uKm + sKm + hKm).coerceAtLeast(0.01)
+        val scale = totalDistKm / rawMix
+        uKm *= scale
+        sKm *= scale
+        hKm *= scale
+
+        val knownRatio = if (totalSegments > 0) (matchedSegments.toDouble() / totalSegments.toDouble()) else 0.0
+        if (weightedDistSum > 0.2 && knownRatio >= 0.25) {
+            val learnedAvgSpd = (weightedSpeedSum / weightedDistSum).coerceIn(20.0, 140.0)
+            val learnedDurSec = (totalDistKm / learnedAvgSpd) * 3600.0
+            totalDurSec = totalDurSec * (1.0 - knownRatio * 0.6) + learnedDurSec * (knownRatio * 0.6)
         }
 
         val profile = act.calculateVehicleConsumptionProfile(act.getActiveCarId())
         val mixSum = (uKm + sKm + hKm).coerceAtLeast(0.01)
         val weightedRoadCons = (uKm * profile.urbanL100 + sKm * profile.secondaryL100 + hKm * profile.highwayL100) / mixSum
-        val finalExpectedCons = weightedRoadCons.coerceIn(2.0, 25.0)
+
+        // Penalización por frenazos y aceleraciones fuertes detectados en esas carreteras conocidas
+        val eventsDensity = (routeBrakes * 1.4 + routeAccels * 1.1) / totalDistKm.coerceAtLeast(0.5)
+        val brakePenalty = (eventsDensity * 0.18).coerceIn(0.0, 1.8)
+        val finalExpectedCons = (weightedRoadCons + brakePenalty).coerceIn(2.0, 25.0)
 
         act.runOnUiThread {
             act.plannerRoadPoints = rPts
@@ -657,6 +784,10 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
             act.plannerUrbanKm = uKm
             act.plannerSecKm = sKm
             act.plannerHwyKm = hKm
+            act.plannerKnownMatchRatio = knownRatio
+            act.plannerDetectedBrakes = routeBrakes
+            act.plannerDetectedAccels = routeAccels
+            act.plannerBrakePenaltyL100 = brakePenalty
             act.plannerExpectedConsL100 = finalExpectedCons
             act.isCalculatingPlanner = false
             act.renderPlannerSubscreen()
