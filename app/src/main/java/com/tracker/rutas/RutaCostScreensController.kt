@@ -561,7 +561,7 @@ internal fun MainActivity.startLiveStageRecording(isNewStage: Boolean) {
     isAttackingStage = !isNewStage
     stageRunStartMs = System.currentTimeMillis()
     liveStageSamples.clear()
-    liveStageDeltaText = ""
+    MainActivity.liveStageDeltaText = ""
 
     if (!TrackService.isTracking) {
         stageStartDistKm = 0.0
@@ -591,7 +591,7 @@ internal fun MainActivity.abortStageAttack() {
     stageTickHandler.removeCallbacks(stageTickRunnable)
     isAttackingStage = false
     isRecordingNewStage = false
-    liveStageDeltaText = ""
+    MainActivity.liveStageDeltaText = ""
     Toast.makeText(this, tr("Intento abortado (la ruta principal sigue activa)", "Attempt aborted (main route still active)"), Toast.LENGTH_SHORT).show()
     renderStagesSection()
 }
@@ -634,7 +634,7 @@ internal fun MainActivity.updateStageLiveTelemetry() {
                 val delta = elapsedSec - rivalTimeAtSamePos
                 val sign = if (delta >= 0) "+" else ""
                 val dStr = "DELTA $sign${String.format(Locale.US, "%.2f", delta)} s"
-                liveStageDeltaText = dStr
+                MainActivity.liveStageDeltaText = dStr
                 tvDeltaBig?.text = dStr
                 tvDeltaBig?.setTextColor(Color.parseColor(if (delta <= 0.0) "#10B981" else "#F43F5E"))
             }
@@ -681,7 +681,7 @@ internal fun MainActivity.finishLiveStageRecording(isNewStage: Boolean) {
     // NO detenemos TrackService: la ruta general sigue activa e ininterrumpida
     isRecordingNewStage = false
     isAttackingStage = false
-    liveStageDeltaText = ""
+    MainActivity.liveStageDeltaText = ""
 
     val runObj = buildStageRunObject(totalSec, distKm, spds, pts, maxSpd, maxPt)
 
@@ -814,7 +814,7 @@ internal fun MainActivity.showAddCarDialog(onCreated: (() -> Unit)? = null) {
     })
     val typeSpinner = Spinner(this).apply {
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(
+        adapter = ArrayAdapter(this@showAddCarDialog, android.R.layout.simple_spinner_dropdown_item, listOf(
             tr("🚗 Coche / Moto (Combustible)", "🚗 Car / Moto (Fuel)"),
             tr("🚵 Patinete / Bicicleta", "🚵 Scooter / Bicycle")
         ))
@@ -896,7 +896,7 @@ internal fun MainActivity.showEditCarDialog(carIndex: Int, carObj: JSONObject) {
     val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 32, 48, 16) }
 
     val typeSpinner = Spinner(this).apply {
-        adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf(
+        adapter = ArrayAdapter(this@showEditCarDialog, android.R.layout.simple_spinner_dropdown_item, listOf(
             tr("🚗 Coche / Moto (Combustible)", "🚗 Car / Moto (Fuel)"),
             tr("🚵 Patinete / Bicicleta", "🚵 Scooter / Bicycle")
         ))
