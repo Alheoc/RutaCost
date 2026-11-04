@@ -761,4 +761,3 @@ internal fun MainActivity.createInputFieldWithLabel(parent: LinearLayout, hintTe
     parent.addView(wrap)
     return tvLbl to edit
 }
-
