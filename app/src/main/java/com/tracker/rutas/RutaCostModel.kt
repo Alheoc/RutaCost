@@ -874,7 +874,7 @@ internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): Li
             }
             if (conn.responseCode in 200..299) {
                 val txt = conn.inputStream.bufferedReader().readText()
-                if (txt.contains(""elements"")) {
+                if (txt.contains("elements")) {
                     responseText = txt
                     break
                 }
