@@ -724,7 +724,7 @@ internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): Li
         }
         val pad = 0.008
         val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLat - pad, minLon - pad, maxLat + pad, maxLon + pad)
-        val query = "[out:json][timeout:8];(node["highway"="speed_camera"]($bbox);node["enforcement"="maxspeed"]($bbox);node["enforcement"="traffic_signals"]($bbox););out body;"
+        val query = "[out:json][timeout:8];(node['highway'='speed_camera']($bbox);node['enforcement'='maxspeed']($bbox);node['enforcement'='traffic_signals']($bbox););out body;"
         val url = URL("https://overpass-api.de/api/interpreter?data=" + java.net.URLEncoder.encode(query, "UTF-8"))
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
