@@ -487,3 +487,208 @@ internal fun MainActivity.extractRouteAltitudes(tripJson: JSONObject): List<Doub
 
 internal fun MainActivity.parseDoubleSafe(str: String): Double = str.replace(',', '.').toDoubleOrNull() ?: 0.0
 
+// =========================================================================================
+// FASE 2: CONSUMO APRENDIDO LOCAL POR VÍA Y MOTOR DE CÁLCULO DEL PLANIFICADOR A -> B
+// =========================================================================================
+
+internal data class LearnedCarConsumption(
+    val urbanL100: Double,
+    val secondaryL100: Double,
+    val highwayL100: Double,
+    val baseL100: Double,
+    val tripsCount: Int
+)
+
+internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): LearnedCarConsumption {
+    val cars = getCarsArray()
+    var baseEst = 6.8
+    var customUrban = 0.0
+    var customSec = 0.0
+    var customHwy = 0.0
+    for (i in 0 until cars.length()) {
+        val c = cars.getJSONObject(i)
+        if (c.getLong("id") == carId) {
+            baseEst = c.optDouble("estConsumption", 6.8).takeIf { it > 0.0 } ?: 6.8
+            customUrban = c.optDouble("urbanCons", 0.0)
+            customSec = c.optDouble("secCons", 0.0)
+            customHwy = c.optDouble("hwyCons", 0.0)
+            break
+        }
+    }
+
+    var priorUrban = if (customUrban > 0.0) customUrban else baseEst * 1.24
+    var priorSec = if (customSec > 0.0) customSec else baseEst * 1.03
+    var priorHwy = if (customHwy > 0.0) customHwy else baseEst * 0.90
+
+    val trips = getTripsArray()
+    var uWeightedSum = 0.0; var uWeight = 0.0
+    var sWeightedSum = 0.0; var sWeight = 0.0
+    var hWeightedSum = 0.0; var hWeight = 0.0
+    var carTrips = 0
+
+    for (i in 0 until trips.length()) {
+        val t = trips.getJSONObject(i)
+        if (t.optLong("carId", -1L) != carId) continue
+        if (t.optBoolean("isBike", false)) continue
+        val dist = t.optDouble("distanceKm", 0.0)
+        val cons = t.optDouble("consumption", 0.0)
+        if (dist < 0.3 || cons <= 0.5) continue
+        carTrips++
+
+        val avgSpd = t.optDouble("avgSpeedKmh", 50.0)
+        val pts = t.optJSONArray("points")
+        if (pts != null && pts.length() >= 4) {
+            var uCnt = 0; var sCnt = 0; var hCnt = 0
+            for (k in 0 until pts.length()) {
+                val spd = pts.getJSONArray(k).optDouble(2, avgSpd)
+                when {
+                    spd < 45.0 -> uCnt++
+                    spd <= 88.0 -> sCnt++
+                    else -> hCnt++
+                }
+            }
+            val totalPts = (uCnt + sCnt + hCnt).coerceAtLeast(1).toDouble()
+            val uRatio = uCnt / totalPts
+            val sRatio = sCnt / totalPts
+            val hRatio = hCnt / totalPts
+
+            if (uRatio > 0.45) { uWeightedSum += cons * dist * uRatio; uWeight += dist * uRatio }
+            if (sRatio > 0.35) { sWeightedSum += cons * dist * sRatio; sWeight += dist * sRatio }
+            if (hRatio > 0.35) { hWeightedSum += cons * dist * hRatio; hWeight += dist * hRatio }
+        } else {
+            when {
+                avgSpd < 42.0 -> { uWeightedSum += cons * dist; uWeight += dist }
+                avgSpd <= 85.0 -> { sWeightedSum += cons * dist; sWeight += dist }
+                else -> { hWeightedSum += cons * dist; hWeight += dist }
+            }
+        }
+    }
+
+    if (uWeight > 1.0) priorUrban = (priorUrban * 3.0 + (uWeightedSum / uWeight) * uWeight) / (3.0 + uWeight)
+    if (sWeight > 1.0) priorSec = (priorSec * 3.0 + (sWeightedSum / sWeight) * sWeight) / (3.0 + sWeight)
+    if (hWeight > 1.0) priorHwy = (priorHwy * 3.0 + (hWeightedSum / hWeight) * hWeight) / (3.0 + hWeight)
+
+    return LearnedCarConsumption(
+        urbanL100 = priorUrban.coerceIn(2.0, 25.0),
+        secondaryL100 = priorSec.coerceIn(2.0, 22.0),
+        highwayL100 = priorHwy.coerceIn(2.0, 20.0),
+        baseL100 = baseEst,
+        tripsCount = carTrips
+    )
+}
+
+internal fun MainActivity.calculatePlannedRouteOsrm() {
+    val act = this
+    val orig = plannerOriginPt ?: currentUserGeoPoint ?: GeoPoint(40.4168, -3.7038)
+    val dest = plannerDestPt ?: return
+    plannerOriginPt = orig
+    isCalculatingPlanner = true
+    renderPlannerSubscreen()
+
+    val allWaypoints = listOf(orig, dest)
+
+    Thread {
+        var rPts = listOf<GeoPoint>()
+        var totalDistKm = 0.0
+        var totalDurSec = 0.0
+        var uKm = 0.0; var sKm = 0.0; var hKm = 0.0
+
+        try {
+            val coordsParam = allWaypoints.joinToString(";") { String.format(Locale.US, "%.6f,%.6f", it.longitude, it.latitude) }
+            val urlStr = "https://router.project-osrm.org/route/v1/driving/$coordsParam?overview=full&geometries=geojson&steps=true"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", packageName)
+            }
+            val root = JSONObject(conn.inputStream.bufferedReader().readText())
+            val routes = root.optJSONArray("routes")
+            if (routes != null && routes.length() > 0) {
+                val r0 = routes.getJSONObject(0)
+                totalDistKm = r0.optDouble("distance", 100.0) / 1000.0
+                totalDurSec = r0.optDouble("duration", 60.0)
+                val coords = r0.getJSONObject("geometry").getJSONArray("coordinates")
+                val list = mutableListOf<GeoPoint>()
+                for (i in 0 until coords.length()) {
+                    val pair = coords.getJSONArray(i)
+                    list.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
+                }
+                rPts = list
+
+                val legs = r0.optJSONArray("legs")
+                if (legs != null) {
+                    for (l in 0 until legs.length()) {
+                        val steps = legs.getJSONObject(l).optJSONArray("steps") ?: continue
+                        for (s in 0 until steps.length()) {
+                            val st = steps.getJSONObject(s)
+                            val dKm = st.optDouble("distance", 0.0) / 1000.0
+                            val durS = st.optDouble("duration", 1.0).coerceAtLeast(0.5)
+                            val spdKmh = (dKm / (durS / 3600.0))
+                            when {
+                                spdKmh < 45.0 -> uKm += dKm
+                                spdKmh <= 88.0 -> sKm += dKm
+                                else -> hKm += dKm
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (rPts.isEmpty()) {
+            rPts = allWaypoints
+            val d = FloatArray(1)
+            Location.distanceBetween(orig.latitude, orig.longitude, dest.latitude, dest.longitude, d)
+            totalDistKm = ((d[0] / 1000.0) * 1.22).coerceAtLeast(0.1)
+            totalDurSec = (totalDistKm / 65.0) * 3600.0
+            uKm = totalDistKm * 0.25; sKm = totalDistKm * 0.45; hKm = totalDistKm * 0.30
+        }
+
+        val profile = act.calculateVehicleConsumptionProfile(act.getActiveCarId())
+        val mixSum = (uKm + sKm + hKm).coerceAtLeast(0.01)
+        val weightedRoadCons = (uKm * profile.urbanL100 + sKm * profile.secondaryL100 + hKm * profile.highwayL100) / mixSum
+        val finalExpectedCons = weightedRoadCons.coerceIn(2.0, 25.0)
+
+        act.runOnUiThread {
+            act.plannerRoadPoints = rPts
+            act.plannerDistKm = totalDistKm
+            act.plannerDurationSec = totalDurSec
+            act.plannerUrbanKm = uKm
+            act.plannerSecKm = sKm
+            act.plannerHwyKm = hKm
+            act.plannerExpectedConsL100 = finalExpectedCons
+            act.isCalculatingPlanner = false
+            act.renderPlannerSubscreen()
+        }
+    }.start()
+}
+
+internal fun MainActivity.fetchOfficialMinistryFuelPrice(onFetched: (Double) -> Unit) {
+    val act = this
+    Toast.makeText(act, tr("Consultando precio medio oficial hoy...", "Fetching official market fuel price..."), Toast.LENGTH_SHORT).show()
+    Thread {
+        try {
+            val url = URL("https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 9000
+                readTimeout = 9000
+            }
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            val lista = json.getJSONArray("ListaEESSPrecio")
+            var sum = 0.0; var cnt = 0
+            val limit = minOf(lista.length(), 300)
+            for (i in 0 until limit) {
+                val p = lista.getJSONObject(i).optString("Precio Gasolina 95 E5", "").replace(',', '.').toDoubleOrNull()
+                if (p != null && p > 0.8) { sum += p; cnt++ }
+            }
+            if (cnt > 0) {
+                val avg = sum / cnt
+                act.runOnUiThread { onFetched(avg) }
+            }
+        } catch (_: Exception) {
+            act.runOnUiThread { Toast.makeText(act, tr("Sin conexión con el servidor oficial", "Could not reach official server"), Toast.LENGTH_SHORT).show() }
+        }
+    }.start()
+}

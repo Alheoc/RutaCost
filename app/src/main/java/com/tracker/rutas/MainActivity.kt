@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
 
     internal var mapView: MapView? = null
     internal var stageMap: MapView? = null
+    internal var plannerMap: MapView? = null
     internal var mainMapHeatmapMode = false
     internal var stageMapHeatmap = true
     internal var savedRoutePoints = listOf<GeoPoint>()
@@ -106,6 +107,21 @@ class MainActivity : AppCompatActivity() {
     internal var viewAchievementsContainer: LinearLayout? = null
     internal var viewProfileContainer: LinearLayout? = null
     internal var viewSettingsContainer: LinearLayout? = null
+    internal var viewPlannerContainer: LinearLayout? = null
+    internal var isSubscreenPlannerOpen = false
+    internal var plannerMapTapMode = 0
+    internal var plannerOriginPt: GeoPoint? = null
+    internal var plannerDestPt: GeoPoint? = null
+    internal var plannerRoadPoints = listOf<GeoPoint>()
+    internal var plannerDistKm = 0.0
+    internal var plannerDurationSec = 0.0
+    internal var plannerUrbanKm = 0.0
+    internal var plannerSecKm = 0.0
+    internal var plannerHwyKm = 0.0
+    internal var plannerExpectedConsL100 = 6.8
+    internal var plannerMarketFuelPrice = 1.589
+    internal var isCalculatingPlanner = false
+    internal var activeGuideRoutePoints = listOf<GeoPoint>()
     internal var navSpinnerClassic: Spinner? = null
     internal var bottomDockButtons = mutableListOf<LinearLayout>()
 
@@ -170,6 +186,7 @@ class MainActivity : AppCompatActivity() {
             }
             mapView?.invalidate()
             stageMap?.invalidate()
+            plannerMap?.invalidate()
         }
     }
 
@@ -177,6 +194,13 @@ class MainActivity : AppCompatActivity() {
     internal val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             when {
+                isSubscreenPlannerOpen && plannerMapTapMode != 0 -> {
+                    plannerMapTapMode = 0
+                    renderPlannerSubscreen()
+                }
+                isSubscreenPlannerOpen -> {
+                    closePlannerSubscreen()
+                }
                 isPickingStagePoints -> {
                     isPickingStagePoints = false
                     tempStageStartPt = null
@@ -218,6 +242,7 @@ class MainActivity : AppCompatActivity() {
         currentSection = targetSection
         mapView?.onPause()
         stageMap?.onPause()
+        plannerMap?.onPause()
         rootFrame.removeAllViews()
         bottomDockButtons.clear()
 
@@ -230,6 +255,7 @@ class MainActivity : AppCompatActivity() {
         showSection(currentSection)
         mapView?.onResume()
         stageMap?.onResume()
+        plannerMap?.onResume()
         updateButtonState(TrackService.isTracking)
         updateLiveUI()
     }
@@ -284,6 +310,7 @@ class MainActivity : AppCompatActivity() {
         viewAchievementsContainer = createScrollablePage().second
         viewProfileContainer = createScrollablePage().second
         viewSettingsContainer = createScrollablePage().second
+        viewPlannerContainer = createScrollablePage().second
 
         mainWrapper.addView(contentArea)
 
@@ -470,6 +497,23 @@ class MainActivity : AppCompatActivity() {
         actionsRow.addView(btnHistoryDrawer)
         topPanel.addView(actionsRow)
 
+        val btnOpenPlanner = Button(this@MainActivity).apply {
+            text = if (activeGuideRoutePoints.isNotEmpty()) {
+                tr("🧭 Previsión A→B / Guía Activa (Toca para abrir)", "🧭 A→B Planner / Active Guide (Tap to open)")
+            } else {
+                tr("🧭 Planificador A → B y Consumo Aprendido", "🧭 A → B Planner & Learned Consumption")
+            }
+            textSize = 12f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0B0F19"))
+            background = roundedBox(if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#38BDF8", 22f)
+            setPadding(16, 14, 16, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+            setOnClickListener { openPlannerSubscreen() }
+        }
+        topPanel.addView(btnOpenPlanner)
+
         topStack.addView(topPanel)
         topStack.addView(legendBanner)
 
@@ -619,6 +663,7 @@ class MainActivity : AppCompatActivity() {
         viewAchievementsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         viewProfileContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         viewSettingsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        viewPlannerContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
         val carBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -632,6 +677,13 @@ class MainActivity : AppCompatActivity() {
         carBar.addView(activeCarSpinner)
         carBar.addView(modernButton(tr("+ Nuevo", "+ New"), "#38BDF8", "#0B0F19") { showAddCarDialog() })
         mapClassic.addView(carBar)
+        mapClassic.addView(modernButton(
+            if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Previsión A→B / Guía Activa", "🧭 A→B Planner / Active Guide")
+            else tr("🧭 Planificador A → B y Consumo Aprendido", "🧭 A → B Planner & Learned Consumption"),
+            if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#38BDF8", "#0B0F19"
+        ) { openPlannerSubscreen() }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+        })
 
         val mView = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
@@ -732,6 +784,7 @@ class MainActivity : AppCompatActivity() {
         masterLayout.addView(viewAchievementsContainer)
         masterLayout.addView(viewProfileContainer)
         masterLayout.addView(viewSettingsContainer)
+        masterLayout.addView(viewPlannerContainer)
 
         spNav.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -746,6 +799,10 @@ class MainActivity : AppCompatActivity() {
 
     internal fun showSection(pos: Int) {
         currentSection = pos
+        isSubscreenPlannerOpen = false
+        plannerMapTapMode = 0
+        (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
+        viewPlannerContainer?.visibility = View.GONE
         if (isModernHud) {
             viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
             (viewGarageContainer?.parent as? View)?.visibility = if (pos == 1) View.VISIBLE else View.GONE
@@ -1024,6 +1081,7 @@ class MainActivity : AppCompatActivity() {
         backCallback.isEnabled = true
         mapView?.onResume()
         stageMap?.onResume()
+        plannerMap?.onResume()
         startIdleLocationUpdates()
         updateButtonState(TrackService.isTracking)
         updateLiveUI()
@@ -1034,6 +1092,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         mapView?.onPause()
         stageMap?.onPause()
+        plannerMap?.onPause()
         idleLocationManager.removeUpdates(idleLocationListener)
         TrackService.onUpdate = null
     }
