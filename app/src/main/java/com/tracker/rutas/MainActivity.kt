@@ -482,37 +482,33 @@ class MainActivity : AppCompatActivity() {
 
         val btnHistoryDrawer = Button(this).apply {
             text = tr("📂 Historial", "📂 History")
-            textSize = 13f
+            textSize = 12f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
             background = roundedBox("#1E293B", 24f, "#334155")
-            setPadding(14, 20, 14, 20)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(10, 18, 10, 18)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
             setOnClickListener { showRecentTripsBottomSheet() }
+        }
+
+        val btnOpenPlanner = Button(this@MainActivity).apply {
+            text = if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Planificador ✓", "🧭 Planner ✓") else tr("🧭 Planificador", "🧭 Planner")
+            textSize = 12f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (activeGuideRoutePoints.isNotEmpty()) "#0B0F19" else "#38BDF8"))
+            background = roundedBox(if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
+            setPadding(10, 18, 10, 18)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { openPlannerSubscreen() }
         }
 
         actionsRow.addView(btnHeatQuick)
         actionsRow.addView(btnCenterQuick)
         actionsRow.addView(btnHistoryDrawer)
+        actionsRow.addView(btnOpenPlanner)
         topPanel.addView(actionsRow)
-
-        val btnOpenPlanner = Button(this@MainActivity).apply {
-            text = if (activeGuideRoutePoints.isNotEmpty()) {
-                tr("🧭 Previsión A→B / Guía Activa (Toca para abrir)", "🧭 A→B Planner / Active Guide (Tap to open)")
-            } else {
-                tr("🧭 Planificador A → B y Consumo Aprendido", "🧭 A → B Planner & Learned Consumption")
-            }
-            textSize = 12f
-            isAllCaps = false
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0B0F19"))
-            background = roundedBox(if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#38BDF8", 22f)
-            setPadding(16, 14, 16, 14)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
-            setOnClickListener { openPlannerSubscreen() }
-        }
-        topPanel.addView(btnOpenPlanner)
 
         topStack.addView(topPanel)
         topStack.addView(legendBanner)
@@ -675,15 +671,20 @@ class MainActivity : AppCompatActivity() {
         activeCarSpinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         carBar.addView(label(tr("Vehículo:", "Vehicle:"), 13f, "#94A3B8", true).apply { setPadding(0, 0, 12, 0) })
         carBar.addView(activeCarSpinner)
-        carBar.addView(modernButton(tr("+ Nuevo", "+ New"), "#38BDF8", "#0B0F19") { showAddCarDialog() })
-        mapClassic.addView(carBar)
-        mapClassic.addView(modernButton(
-            if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Previsión A→B / Guía Activa", "🧭 A→B Planner / Active Guide")
-            else tr("🧭 Planificador A → B y Consumo Aprendido", "🧭 A → B Planner & Learned Consumption"),
-            if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#38BDF8", "#0B0F19"
+        carBar.addView(modernButton(
+            if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Planificador ✓", "🧭 Planner ✓") else tr("🧭 Planificador", "🧭 Planner"),
+            if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#1E293B",
+            if (activeGuideRoutePoints.isNotEmpty()) "#0B0F19" else "#38BDF8"
         ) { openPlannerSubscreen() }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+            textSize = 12f
+            setPadding(18, 12, 18, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 8 }
         })
+        carBar.addView(modernButton(tr("+ Nuevo", "+ New"), "#38BDF8", "#0B0F19") { showAddCarDialog() }.apply {
+            textSize = 12f
+            setPadding(18, 12, 18, 12)
+        })
+        mapClassic.addView(carBar)
 
         val mView = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
@@ -801,9 +802,9 @@ class MainActivity : AppCompatActivity() {
         currentSection = pos
         isSubscreenPlannerOpen = false
         plannerMapTapMode = 0
-        (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
-        viewPlannerContainer?.visibility = View.GONE
         if (isModernHud) {
+            (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
+            viewPlannerContainer?.visibility = View.GONE
             viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
             (viewGarageContainer?.parent as? View)?.visibility = if (pos == 1) View.VISIBLE else View.GONE
             (viewStagesContainer?.parent as? View)?.visibility = if (pos == 2) View.VISIBLE else View.GONE
@@ -818,6 +819,8 @@ class MainActivity : AppCompatActivity() {
                 box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
             }
         } else {
+            (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
+            viewPlannerContainer?.visibility = View.GONE
             suppressNavSpinner = true
             navSpinnerClassic?.setSelection(pos)
             suppressNavSpinner = false

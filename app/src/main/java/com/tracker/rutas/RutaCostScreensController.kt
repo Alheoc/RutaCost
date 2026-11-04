@@ -505,14 +505,21 @@ internal fun MainActivity.showStageRunDetailDialog(stageObj: JSONObject, runIdx:
         .setTitle("${runObj.optString("carName")} — ${stageObj.optString("name")}")
         .setView(scroll)
         .setNeutralButton(tr("Borrar", "Delete")) { _, _ ->
-            val runs = stageObj.optJSONArray("runs") ?: JSONArray()
-            val updated = JSONArray()
-            for (i in 0 until runs.length()) if (i != runIdx) updated.put(runs.getJSONObject(i))
-            stageObj.put("runs", updated)
-            val allStages = getStagesArray()
-            allStages.put(selectedStageIdx, stageObj)
-            saveStagesArray(allStages)
-            renderStagesSection()
+            AlertDialog.Builder(this@showStageRunDetailDialog)
+                .setTitle(tr("⚠️ Confirmar borrado", "⚠️ Confirm delete"))
+                .setMessage(tr("¿Seguro que deseas borrar este tiempo de tramo?", "Are you sure you want to delete this stage run?"))
+                .setPositiveButton(tr("Sí, borrar", "Yes, delete")) { _, _ ->
+                    val runs = stageObj.optJSONArray("runs") ?: JSONArray()
+                    val updated = JSONArray()
+                    for (i in 0 until runs.length()) if (i != runIdx) updated.put(runs.getJSONObject(i))
+                    stageObj.put("runs", updated)
+                    val allStages = getStagesArray()
+                    allStages.put(selectedStageIdx, stageObj)
+                    saveStagesArray(allStages)
+                    renderStagesSection()
+                }
+                .setNegativeButton(tr("Cancelar", "Cancel"), null)
+                .show()
         }
         .setPositiveButton(tr("Cerrar", "Close"), null)
         .show()
@@ -972,13 +979,21 @@ internal fun MainActivity.showEditCarDialog(carIndex: Int, carObj: JSONObject) {
             refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderGarageSection(); updateLiveUI()
         }
         .setNeutralButton(tr("Borrar", "Delete")) { _, _ ->
-            val cars = getCarsArray()
-            val updated = JSONArray()
-            for (i in 0 until cars.length()) if (i != carIndex) updated.put(cars.getJSONObject(i))
-            saveCarsArray(updated)
-            if (selectedGarageCarId == carId) selectedGarageCarId = -1L
-            if (getActiveCarId() == carId) setActiveCarId(if (updated.length() > 0) updated.getJSONObject(0).getLong("id") else -1L)
-            refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderGarageSection(); updateLiveUI()
+            val cTitle = "${carObj.optString("brand")} ${carObj.optString("model")}".trim()
+            AlertDialog.Builder(this@showEditCarDialog)
+                .setTitle(tr("⚠️ Borrar vehículo", "⚠️ Delete vehicle"))
+                .setMessage(tr("¿Seguro que deseas eliminar '$cTitle' del garaje?", "Are you sure you want to delete '$cTitle' from the garage?"))
+                .setPositiveButton(tr("Sí, borrar", "Yes, delete")) { _, _ ->
+                    val cars = getCarsArray()
+                    val updated = JSONArray()
+                    for (i in 0 until cars.length()) if (i != carIndex) updated.put(cars.getJSONObject(i))
+                    saveCarsArray(updated)
+                    if (selectedGarageCarId == carId) selectedGarageCarId = -1L
+                    if (getActiveCarId() == carId) setActiveCarId(if (updated.length() > 0) updated.getJSONObject(0).getLong("id") else -1L)
+                    refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderGarageSection(); updateLiveUI()
+                }
+                .setNegativeButton(tr("Cancelar", "Cancel"), null)
+                .show()
         }
         .setNegativeButton(tr("Cancelar", "Cancel"), null)
         .show()
@@ -1658,11 +1673,19 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
         .setTitle("${tripJson.optString("carName")} — ${tripJson.optString("date")}")
         .setView(scroll)
         .setNeutralButton(tr("Borrar", "Delete")) { _, _ ->
-            val arr = getTripsArray()
-            val updated = JSONArray()
-            for (i in 0 until arr.length()) if (i != index) updated.put(arr.getJSONObject(i))
-            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", updated.toString()).apply()
-            onChanged()
+            val tName = "${tripJson.optString("carName")} (${tripJson.optString("date")})"
+            AlertDialog.Builder(this@showTripMapAndEditDialog)
+                .setTitle(tr("⚠️ Borrar ruta", "⚠️ Delete route"))
+                .setMessage(tr("¿Seguro que deseas borrar la ruta '$tName' del historial?", "Are you sure you want to delete route '$tName' from history?"))
+                .setPositiveButton(tr("Sí, borrar", "Yes, delete")) { _, _ ->
+                    val arr = getTripsArray()
+                    val updated = JSONArray()
+                    for (i in 0 until arr.length()) if (i != index) updated.put(arr.getJSONObject(i))
+                    getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", updated.toString()).apply()
+                    onChanged()
+                }
+                .setNegativeButton(tr("Cancelar", "Cancel"), null)
+                .show()
         }
         .setNegativeButton(tr("Cerrar", "Close"), null)
 
@@ -1696,6 +1719,7 @@ internal fun MainActivity.openPlannerSubscreen() {
         (viewProfileContainer?.parent as? View)?.visibility = View.GONE
         (viewSettingsContainer?.parent as? View)?.visibility = View.GONE
         (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
+        viewPlannerContainer?.visibility = View.VISIBLE
     } else {
         viewMapContainer?.visibility = View.GONE
         viewGarageContainer?.visibility = View.GONE
@@ -1703,6 +1727,7 @@ internal fun MainActivity.openPlannerSubscreen() {
         viewAchievementsContainer?.visibility = View.GONE
         viewProfileContainer?.visibility = View.GONE
         viewSettingsContainer?.visibility = View.GONE
+        (viewPlannerContainer?.parent as? View)?.visibility = View.VISIBLE
         viewPlannerContainer?.visibility = View.VISIBLE
     }
     renderPlannerSubscreen()
@@ -1711,8 +1736,12 @@ internal fun MainActivity.openPlannerSubscreen() {
 internal fun MainActivity.closePlannerSubscreen() {
     isSubscreenPlannerOpen = false
     plannerMapTapMode = 0
-    (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
-    viewPlannerContainer?.visibility = View.GONE
+    if (isModernHud) {
+        (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
+        viewPlannerContainer?.visibility = View.GONE
+    } else {
+        viewPlannerContainer?.visibility = View.GONE
+    }
     showSection(currentSection)
 }
 
