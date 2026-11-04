@@ -516,7 +516,9 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
     onMapTap: ((GeoPoint) -> Unit)? = null,
     getSelPt: (() -> GeoPoint?)? = null,
     getSelSpd: (() -> Double)? = null,
-    getGuidePoints: (() -> List<GeoPoint>)? = null
+    getGuidePoints: (() -> List<GeoPoint>)? = null,
+    getCheckpoints: (() -> List<GeoPoint>)? = null,
+    getRadars: (() -> List<RouteRadarItem>)? = null
 ): Overlay {
     return object : Overlay() {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -633,6 +635,30 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 canvas.drawCircle(pe.x.toFloat(), pe.y.toFloat(), 19f, borderPaint)
                 canvas.drawCircle(pe.x.toFloat(), pe.y.toFloat(), 13f, endPinPaint)
                 canvas.drawText("🏁 Guía B", pe.x - 45f, pe.y - 24f, textPaint)
+            }
+
+            // Dibujar Checkpoints de la ruta planificada
+            val cps = getCheckpoints?.invoke() ?: emptyList()
+            cps.forEachIndexed { idx, cpPt ->
+                val p = Point()
+                map.projection.toPixels(cpPt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 17f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 12f, endPinPaint)
+                canvas.drawText("🟡 CP${idx + 1}", p.x - 36f, p.y - 22f, textPaint)
+            }
+
+            // Dibujar únicamente los iconos de los radares que pertenecen a la ruta planificada
+            val radars = getRadars?.invoke() ?: emptyList()
+            for (rad in radars) {
+                val p = Point()
+                map.projection.toPixels(GeoPoint(rad.lat, rad.lon), p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 20f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 15f, if (rad.type == "RED_LIGHT") endPinPaint else maxPinPaint)
+                val rIcon = if (rad.type == "RED_LIGHT") "🚦📷" else "🚨${rad.maxSpeedKmh}"
+                val rw = textPaint.measureText(rIcon)
+                val rRect = RectF(p.x - rw / 2 - 10f, p.y - 62f, p.x + rw / 2 + 10f, p.y - 22f)
+                canvas.drawRoundRect(rRect, 10f, 10f, textBgPaint)
+                canvas.drawText(rIcon, p.x - rw / 2, p.y - 32f, textPaint)
             }
 
             // Punto elegido tocando la gráfica de velocidad (etiqueta debajo del pin)

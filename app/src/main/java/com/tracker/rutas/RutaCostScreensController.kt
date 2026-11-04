@@ -1691,7 +1691,7 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
 }
 
 // =========================================================================================
-// FASE 2: PANTALLA DEL PLANIFICADOR A -> B Y CALIBRACIÓN DE CONSUMOS APRENDIDOS
+// FASES 2 Y 3: PLANIFICADOR A -> B, CHECKPOINTS, MODO VELA 0L/100, DESTINOS Y RADARES
 // =========================================================================================
 
 internal fun MainActivity.openPlannerSubscreen() {
@@ -1716,6 +1716,90 @@ internal fun MainActivity.closePlannerSubscreen() {
     (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
     viewPlannerContainer?.visibility = View.GONE
     showSection(currentSection)
+}
+
+internal fun MainActivity.promptSaveNewPlaceDialog(pt: GeoPoint) {
+    val act = this
+    val input = EditText(act).apply { hint = tr("Ej. Trabajo, Casa, Jarama...", "E.g. Work, Home, Track...") }
+    AlertDialog.Builder(act)
+        .setTitle(tr("⭐ Guardar Punto Habitual", "⭐ Save Favorite Point"))
+        .setView(input)
+        .setPositiveButton(tr("Guardar", "Save")) { _, _ ->
+            val name = input.text.toString().trim().ifEmpty { "Punto ${getSavedPlacesArray().length() + 1}" }
+            val arr = getSavedPlacesArray()
+            arr.put(JSONObject().apply {
+                put("id", System.currentTimeMillis())
+                put("name", name)
+                put("lat", pt.latitude)
+                put("lon", pt.longitude)
+            })
+            saveSavedPlacesArray(arr)
+            selectedSavedPlaceIdx = arr.length() - 1
+            renderPlannerSubscreen()
+        }
+        .setNegativeButton(tr("Cancelar", "Cancel"), null)
+        .show()
+}
+
+internal fun MainActivity.buildHabitualDestinationIntelligenceCard(destPt: GeoPoint): View {
+    val act = this
+    val card = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#132238", 26f, "#FBBF24", 2)
+        setPadding(22, 16, 22, 16)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 16 }
+    }
+    val trips = getTripsArray()
+    val matchingTrips = mutableListOf<JSONObject>()
+
+    for (i in 0 until trips.length()) {
+        val t = trips.getJSONObject(i)
+        val pts = t.optJSONArray("points") ?: continue
+        if (pts.length() < 2) continue
+        val endArr = pts.getJSONArray(pts.length() - 1)
+        val dRes = FloatArray(1)
+        Location.distanceBetween(destPt.latitude, destPt.longitude, endArr.getDouble(0), endArr.getDouble(1), dRes)
+        if (dRes[0] <= 380f) {
+            matchingTrips.add(t)
+        }
+    }
+
+    if (matchingTrips.isEmpty()) {
+        card.addView(label(tr("🆕 Destino Nuevo: Aún no tienes viajes finalizados en este punto exacto. RutaCost aprenderá cuánto tardas y cuánto sueles gastar en cuanto vayas.", "🆕 New Destination: No past trips ending here yet. RutaCost will learn your average time & cost once you visit."), 12f, "#CBD5E1"))
+        return card
+    }
+
+    val count = matchingTrips.size
+    val avgSec = matchingTrips.map { it.optLong("durationSec", 0L) }.average()
+    val avgDist = matchingTrips.map { it.optDouble("distanceKm", 0.0) }.average()
+    val avgCons = matchingTrips.map { it.optDouble("consumption", 6.8) }.average()
+    val avgCost = matchingTrips.map {
+        val d = it.optDouble("distanceKm", 0.0)
+        val c = it.optDouble("consumption", 6.8)
+        val p = it.optDouble("fuelPrice", 1.55)
+        (d / 100.0) * c * p
+    }.average()
+
+    val bestEco = matchingTrips.minByOrNull {
+        val d = it.optDouble("distanceKm", 999.0).coerceAtLeast(0.1)
+        val c = it.optDouble("consumption", 6.8)
+        (d / 100.0) * c
+    }
+    val bestFast = matchingTrips.filter { it.optLong("durationSec", 0L) > 30L }.minByOrNull { it.optLong("durationSec", Long.MAX_VALUE) }
+
+    card.addView(label("🧠 ${tr("DESTINO HABITUAL DETECTADO", "HABITUAL DESTINATION DETECTED")} ($count ${tr("visitas", "visits")})", 13f, "#FBBF24", true))
+    val lineA = "⏱️ ${tr("Sueles tardar", "Avg time")}: ${(avgSec / 60).toInt()} min   •   📏 ${String.format(Locale.US, "%.1f", avgDist)} km"
+    val lineB = "💶 ${tr("Coste habitual", "Usual cost")}: ${String.format(Locale.US, "%.2f", avgCost)} € (${tr("Consumo adaptado", "Adapted cons")}: ${String.format(Locale.US, "%.1f", avgCons)} L/100)"
+    card.addView(label("$lineA\n$lineB", 12f, "#F8FAFC").apply { setPadding(0, 6, 0, 8) })
+
+    if (bestEco != null && bestFast != null && matchingTrips.size >= 2) {
+        val ecoL = (bestEco.optDouble("distanceKm", 0.0) / 100.0) * bestEco.optDouble("consumption", 6.8)
+        val fastMin = (bestFast.optLong("durationSec", 0L) / 60).coerceAtLeast(1)
+        val ecoLine = "🌱 ${tr("Ruta más Económica", "Most Economical")}: ${String.format(Locale.US, "%.2f", bestEco.optDouble("distanceKm"))} km (${String.format(Locale.US, "%.2f", ecoL)} L) el ${bestEco.optString("date")}"
+        val fastLine = "⚡ ${tr("Ruta más Rápida", "Fastest Route")}: ${fastMin} min (${String.format(Locale.US, "%.2f", bestFast.optDouble("distanceKm"))} km) el ${bestFast.optString("date")}"
+        card.addView(label("$ecoLine\n$fastLine", 11f, "#10B981", true))
+    }
+    return card
 }
 
 internal fun MainActivity.renderPlannerSubscreen() {
@@ -1755,7 +1839,9 @@ internal fun MainActivity.renderPlannerSubscreen() {
             12f, "#FBBF24", true
         ).apply { setPadding(0, 6, 0, 4) })
         learnCard.addView(label(
-            "🛑 ${tr("Historial dinámico", "Dynamic history")}: ${profile.totalBrakes} ${tr("frenazos", "hard brakes")}  •  🚀 ${profile.totalAccels} ${tr("acelerones registrados", "hard accels")}",
+            "🛑 ${tr("IA Frenadas", "AI Braking")}: ${profile.trafficBrakes} ${tr("tráfico", "traffic")} • " +
+            "🔄 ${profile.terrainBrakes} ${tr("curva/rotonda/semáforo", "curve/roundabout/light")} • " +
+            "⛵ ${profile.downhillReductionPts} ${tr("puntos vela/bajada", "sail/downhill pts")}",
             11f, "#94A3B8"
         ).apply { setPadding(0, 0, 0, 10) })
 
@@ -1765,39 +1851,125 @@ internal fun MainActivity.renderPlannerSubscreen() {
         container.addView(learnCard)
     }
 
+    // DESPLEGABLE DE PUNTOS GUARDADOS Y CHECKPOINTS
+    val savedPlaces = getSavedPlacesArray()
+    val placesCard = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 26f, "#26334D")
+        setPadding(20, 16, 20, 16)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+    }
+    placesCard.addView(label(tr("📍 PUNTOS GUARDADOS Y CHECKPOINTS", "📍 SAVED POINTS & CHECKPOINTS"), 12f, "#38BDF8", true))
+
+    val placeNames = mutableListOf<String>()
+    for (i in 0 until savedPlaces.length()) {
+        val sp = savedPlaces.getJSONObject(i)
+        placeNames.add("⭐ ${sp.optString("name")} (${String.format(Locale.US, "%.4f", sp.optDouble("lat"))}, ${String.format(Locale.US, "%.4f", sp.optDouble("lon"))})")
+    }
+    if (placeNames.isEmpty()) placeNames.add(tr("Sin puntos guardados (Pulsa '⭐ + Guardar' y toca el mapa)", "No saved points (Tap '⭐ + Save' & tap map)"))
+
+    val spPlaces = Spinner(act).apply {
+        adapter = createModernSpinnerAdapter(placeNames)
+        setSelection(selectedSavedPlaceIdx.coerceIn(0, (placeNames.size - 1).coerceAtLeast(0)))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6; bottomMargin = 8 }
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { selectedSavedPlaceIdx = pos }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+    }
+    placesCard.addView(spPlaces)
+
+    val placeBtnsRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+    placeBtnsRow.addView(modernButton(tr("🏁 Ir (Destino)", "🏁 Set Dest"), "#10B981", "#0B0F19") {
+        if (savedPlaces.length() > 0) {
+            val obj = savedPlaces.getJSONObject(selectedSavedPlaceIdx.coerceIn(0, savedPlaces.length() - 1))
+            plannerDestPt = GeoPoint(obj.getDouble("lat"), obj.getDouble("lon"))
+            calculatePlannedRouteOsrm()
+        }
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
+
+    placeBtnsRow.addView(modernButton(tr("🟡 + Checkpoint", "🟡 + Checkpoint"), "#F59E0B", "#0B0F19") {
+        if (savedPlaces.length() > 0) {
+            val obj = savedPlaces.getJSONObject(selectedSavedPlaceIdx.coerceIn(0, savedPlaces.length() - 1))
+            plannerCheckpoints.add(GeoPoint(obj.getDouble("lat"), obj.getDouble("lon")))
+            if (plannerDestPt != null) calculatePlannedRouteOsrm() else renderPlannerSubscreen()
+        }
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
+
+    placeBtnsRow.addView(modernButton(tr("⭐ + Guardar", "⭐ + Save"), "#38BDF8", "#0B0F19") {
+        plannerMapTapMode = 4
+        Toast.makeText(act, tr("Toca en el mapa la ubicación que quieres guardar", "Tap on the map the point you want to save"), Toast.LENGTH_LONG).show()
+        renderPlannerSubscreen()
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
+
+    if (savedPlaces.length() > 0) {
+        placeBtnsRow.addView(modernButton("🗑️", "#334155", "#F43F5E") {
+            val idx = selectedSavedPlaceIdx.coerceIn(0, savedPlaces.length() - 1)
+            val pName = savedPlaces.getJSONObject(idx).optString("name", "Punto")
+            AlertDialog.Builder(act)
+                .setTitle(tr("⚠️ Borrar punto guardado", "⚠️ Delete saved point"))
+                .setMessage(tr("¿Seguro que deseas borrar '$pName'?", "Are you sure you want to delete '$pName'?"))
+                .setPositiveButton(tr("Sí, borrar", "Yes, delete")) { _, _ ->
+                    val updated = JSONArray()
+                    for (i in 0 until savedPlaces.length()) if (i != idx) updated.put(savedPlaces.getJSONObject(i))
+                    saveSavedPlacesArray(updated)
+                    selectedSavedPlaceIdx = 0
+                    renderPlannerSubscreen()
+                }
+                .setNegativeButton(tr("Cancelar", "Cancel"), null)
+                .show()
+        }.apply { setPadding(16, 12, 16, 12); textSize = 11f })
+    }
+    placesCard.addView(placeBtnsRow)
+    container.addView(placesCard)
+
+    // FILA DE MODOS DE TOQUE EN EL MAPA
     val tapModeRow = LinearLayout(act).apply {
         orientation = LinearLayout.HORIZONTAL
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
     }
     tapModeRow.addView(modernButton(
-        if (plannerMapTapMode == 1) tr("🟢 Tocando Origen A...", "🟢 Tap Origin A...") else tr("🟢 Fijar Origen (A)", "🟢 Set Origin (A)"),
+        if (plannerMapTapMode == 1) tr("🟢 Origen...", "🟢 Origin...") else tr("🟢 Origen (A)", "🟢 Origin (A)"),
         if (plannerMapTapMode == 1) "#10B981" else "#1E293B", if (plannerMapTapMode == 1) "#0B0F19" else "#10B981"
     ) {
         plannerMapTapMode = if (plannerMapTapMode == 1) 0 else 1
         renderPlannerSubscreen()
-    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }; textSize = 12f })
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
 
     tapModeRow.addView(modernButton(
-        if (plannerMapTapMode == 2) tr("🏁 Tocando Destino B...", "🏁 Tap Dest B...") else tr("🏁 Fijar Destino (B)", "🏁 Set Dest (B)"),
+        if (plannerMapTapMode == 3) tr("🟡 Tocando CP...", "🟡 Tap CP...") else "🟡 +CP (${plannerCheckpoints.size})",
+        if (plannerMapTapMode == 3) "#F59E0B" else "#1E293B", if (plannerMapTapMode == 3) "#0B0F19" else "#FBBF24"
+    ) {
+        plannerMapTapMode = if (plannerMapTapMode == 3) 0 else 3
+        renderPlannerSubscreen()
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
+
+    tapModeRow.addView(modernButton(
+        if (plannerMapTapMode == 2) tr("🏁 Destino...", "🏁 Dest...") else tr("🏁 Destino (B)", "🏁 Dest (B)"),
         if (plannerMapTapMode == 2) "#38BDF8" else "#1E293B", if (plannerMapTapMode == 2) "#0B0F19" else "#38BDF8"
     ) {
         plannerMapTapMode = if (plannerMapTapMode == 2) 0 else 2
         renderPlannerSubscreen()
-    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }; textSize = 12f })
+    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }; textSize = 11f })
 
     tapModeRow.addView(modernButton("🧹", "#334155", "#F43F5E") {
+        plannerCheckpoints.clear()
         plannerDestPt = null
         plannerRoadPoints = emptyList()
+        plannerAltitudes = emptyList()
+        plannerRouteRadars = emptyList()
         plannerDistKm = 0.0
         plannerMapTapMode = 0
         renderPlannerSubscreen()
-    }.apply { setPadding(20, 14, 20, 14); textSize = 12f })
+    }.apply { setPadding(18, 14, 18, 14); textSize = 11f })
     container.addView(tapModeRow)
 
     val hintTxt = when (plannerMapTapMode) {
         1 -> tr("👆 Toca en el mapa dónde está el ORIGEN (🟢 A)", "👆 Tap on the map to set ORIGIN (🟢 A)")
         2 -> tr("👆 Toca en el mapa dónde está el DESTINO (🏁 B)", "👆 Tap on the map to set DESTINATION (🏁 B)")
-        else -> tr("💡 Toca directamente en el mapa para situar el Destino (🏁 B) desde tu ubicación", "💡 Tap directly on the map to set Destination (🏁 B) from your location")
+        3 -> tr("👆 Toca en el mapa para añadir un CHECKPOINT intermedio (🟡 CP)", "👆 Tap on the map to add an intermediate CHECKPOINT (🟡 CP)")
+        4 -> tr("👆 Toca en el mapa el punto que deseas guardar en tu lista (⭐)", "👆 Tap on the map the point you want to save to your list (⭐)")
+        else -> tr("💡 Toca el mapa para fijar Destino (🏁 B) o usa los botones superiores", "💡 Tap the map to set Destination (🏁 B) or use the top buttons")
     }
     container.addView(label(hintTxt, 12f, "#94A3B8").apply { setPadding(4, 0, 4, 8) })
 
@@ -1826,6 +1998,8 @@ internal fun MainActivity.renderPlannerSubscreen() {
         getMaxSpd = { 0.0 },
         getStartFlag = { plannerOriginPt },
         getEndFlag = { plannerDestPt },
+        getCheckpoints = { plannerCheckpoints },
+        getRadars = { plannerRouteRadars },
         onMapTap = { gp ->
             when (plannerMapTapMode) {
                 1 -> {
@@ -1837,6 +2011,15 @@ internal fun MainActivity.renderPlannerSubscreen() {
                     plannerDestPt = gp
                     plannerMapTapMode = 0
                     calculatePlannedRouteOsrm()
+                }
+                3 -> {
+                    plannerCheckpoints.add(gp)
+                    plannerMapTapMode = 0
+                    if (plannerDestPt != null) calculatePlannedRouteOsrm() else renderPlannerSubscreen()
+                }
+                4 -> {
+                    plannerMapTapMode = 0
+                    promptSaveNewPlaceDialog(gp)
                 }
                 else -> {
                     if (plannerOriginPt == null) {
@@ -1853,8 +2036,13 @@ internal fun MainActivity.renderPlannerSubscreen() {
     pMapFrame.addView(pMap)
     container.addView(pMapFrame)
 
+    // DETECCIÓN AUTÓNOMA DE DESTINO HABITUAL
+    plannerDestPt?.let { dest ->
+        container.addView(buildHabitualDestinationIntelligenceCard(dest))
+    }
+
     if (isCalculatingPlanner) {
-        container.addView(label(tr("⏳ Trazando ruta y analizando carreteras conocidas y frenazos...", "⏳ Tracing route & analyzing known roads and braking zones..."), 14f, "#FBBF24", true).apply { setPadding(8, 12, 8, 12) })
+        container.addView(label(tr("⏳ Calculando ruta, desniveles, modo vela 0L/100 y radares en ruta...", "⏳ Calculating route, elevation, 0L/100 coasting & route cameras..."), 14f, "#FBBF24", true).apply { setPadding(8, 12, 8, 12) })
     } else if (plannerDistKm > 0.0) {
         val forecastCard = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -1870,18 +2058,31 @@ internal fun MainActivity.renderPlannerSubscreen() {
             "🛣️ ${String.format(Locale.US, "%.1f", plannerSecKm)} km Secundaria (60-100)  •  " +
             "🛤️ ${String.format(Locale.US, "%.1f", plannerHwyKm)} km Autopista (>100)",
             12f, "#38BDF8"
-        ).apply { setPadding(0, 6, 0, 6) })
+        ).apply { setPadding(0, 6, 0, 4) })
+
+        forecastCard.addView(label(
+            "⛰️ ${tr("Desnivel", "Elevation")}: +${plannerElevGainM.toInt()} m / -${plannerElevLossM.toInt()} m   •   " +
+            "⛵ ${tr("Modo Vela (0.0 L/100)", "Sail Mode (0.0 L/100)")}: ${String.format(Locale.US, "%.2f", plannerCoastSailKm)} km (-${String.format(Locale.US, "%.2f", plannerSavedFuelLiters)} L)",
+            12f, "#10B981", true
+        ).apply { setPadding(0, 2, 0, 6) })
+
+        val speedCams = plannerRouteRadars.count { it.type == "SPEED" }
+        val redLightCams = plannerRouteRadars.count { it.type == "RED_LIGHT" }
+        forecastCard.addView(label(
+            "🚨 ${tr("Radares en esta ruta", "Cameras on this route")}: $speedCams ${tr("de velocidad (aviso 500m / 20s)", "speed (500m / 20s alert)")}   •   🚦📷 $redLightCams ${tr("de semáforo (aviso 50m / 10s)", "red-light (50m / 10s alert)")}",
+            12f, "#F43F5E", true
+        ).apply { setPadding(0, 0, 0, 6) })
 
         val knownPct = (plannerKnownMatchRatio * 100.0).toInt()
         val memoryInfo = if (knownPct > 0) {
             tr(
-                "🛰️ Memoria vial: $knownPct% de esta ruta ya la has recorrido (${plannerDetectedBrakes} zonas de frenada y ${plannerDetectedAccels} aceleraciones detectadas • Ajuste: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100)",
-                "🛰️ Road memory: $knownPct% of this route already driven (${plannerDetectedBrakes} braking zones & ${plannerDetectedAccels} accel zones • Adj: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100)"
+                "🛰️ Memoria vial ($knownPct% conocida): 🛑 ${plannerTrafficBrakes} frenazos tráfico • 🔄 ${plannerTerrainBrakes} por curva/rotonda/semáforo • ⛵ ${plannerDownhillReductionZones} reducciones en bajada • Ajuste: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100",
+                "🛰️ Road memory ($knownPct% known): 🛑 ${plannerTrafficBrakes} traffic brakes • 🔄 ${plannerTerrainBrakes} curve/roundabout/light • ⛵ ${plannerDownhillReductionZones} downhill reductions • Adj: +${String.format(Locale.US, "%.2f", plannerBrakePenaltyL100)} L/100"
             )
         } else {
             tr(
-                "🆕 Carretera nueva: Aún no has pasado por estos tramos. Cuando circules por aquí, RutaCost recordará tu velocidad real y puntos de frenada.",
-                "🆕 New road: No recorded passes on these segments yet. Once you drive here, RutaCost will learn your speed & braking zones."
+                "🆕 Carretera nueva: Modo Vela estimado por perfil topográfico (${String.format(Locale.US, "%.2f", plannerCoastSailKm)} km a 0,0 L/100). Cuando circules por aquí, recordará dónde reduces o aceleras.",
+                "🆕 New road: Sail Mode estimated via elevation profile (${String.format(Locale.US, "%.2f", plannerCoastSailKm)} km at 0.0 L/100). Driving here will teach exact reduction points."
             )
         }
         forecastCard.addView(label(memoryInfo, 11f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
@@ -1911,11 +2112,11 @@ internal fun MainActivity.renderPlannerSubscreen() {
 
                 val line1Es = "⛽ Vas a gastar ${String.format(Locale.US, "%.2f", costTank)} € con el depósito que acabas de llenar (${String.format(Locale.US, "%.3f", pTank)} €/L)"
                 val line2Es = "📈 Y ${String.format(Locale.US, "%.2f", costMarket)} € echando gasolina/diésel a precio de mercado actual (${String.format(Locale.US, "%.3f", pMkt)} €/L)"
-                val line3Es = "💧 Combustible estimado: ${String.format(Locale.US, "%.2f", litersNeeded)} L"
+                val line3Es = "💧 Combustible neto (descontando Modo Vela 0L/100): ${String.format(Locale.US, "%.2f", litersNeeded)} L"
 
                 val line1En = "⛽ You will spend ${String.format(Locale.US, "%.2f", costTank)} € with your recently filled tank (${String.format(Locale.US, "%.3f", pTank)} €/L)"
                 val line2En = "📈 And ${String.format(Locale.US, "%.2f", costMarket)} € refueling at current market price (${String.format(Locale.US, "%.3f", pMkt)} €/L)"
-                val line3En = "💧 Estimated fuel: ${String.format(Locale.US, "%.2f", litersNeeded)} L"
+                val line3En = "💧 Net fuel (including 0L/100 Sail Mode): ${String.format(Locale.US, "%.2f", litersNeeded)} L"
 
                 tvCostExplanation.text = tr("$line1Es\n$line2Es\n$line3Es", "$line1En\n$line2En\n$line3En")
             }
@@ -1942,13 +2143,21 @@ internal fun MainActivity.renderPlannerSubscreen() {
             }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 } })
         }
 
+        if (plannerAltitudes.size >= 2) {
+            forecastCard.addView(label(tr("⛰️ PERFIL DE DESNIVEL PROGRAMADO:", "⛰️ PLANNED ELEVATION PROFILE:"), 12f, "#38BDF8", true).apply { setPadding(0, 14, 0, 4) })
+            forecastCard.addView(createElevationGraphView(plannerAltitudes, plannerDistKm))
+        }
+
         val guideBtnsRow = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
         }
-        guideBtnsRow.addView(modernButton(tr("🧭 Fijar Trazado como Guía en Mapa Principal", "🧭 Pin Route as Guide on Main Map"), "#A855F7", "#FFFFFF") {
+        guideBtnsRow.addView(modernButton(tr("🧭 Fijar Ruta y Radares en Mapa Principal", "🧭 Pin Route & Cameras on Main Map"), "#A855F7", "#FFFFFF") {
             val ptsCopy = plannerRoadPoints.toList()
             activeGuideRoutePoints = ptsCopy
+            activeGuideCheckpoints = plannerCheckpoints.toList()
+            activeRouteRadars = plannerRouteRadars.toList()
+            dismissedRadarIds.clear()
             showSection(0)
             if (ptsCopy.isNotEmpty()) {
                 val midPt = ptsCopy[ptsCopy.size / 2]
@@ -1956,12 +2165,16 @@ internal fun MainActivity.renderPlannerSubscreen() {
                 mapView?.controller?.animateTo(midPt)
             }
             mapView?.invalidate()
-            Toast.makeText(act, tr("🟣 Guía activa en el Mapa Principal", "🟣 Guide active on Main Map"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(act, tr("🟣 Ruta y ${activeRouteRadars.size} radares activos en Mapa Principal", "🟣 Route & ${activeRouteRadars.size} cameras active on Main Map"), Toast.LENGTH_SHORT).show()
         }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 } })
 
         if (activeGuideRoutePoints.isNotEmpty()) {
             guideBtnsRow.addView(modernButton(tr("✕ Quitar Guía", "✕ Clear Guide"), "#334155", "#F43F5E") {
                 activeGuideRoutePoints = emptyList()
+                activeGuideCheckpoints = emptyList()
+                activeRouteRadars = emptyList()
+                dismissedRadarIds.clear()
+                radarPopupCard?.visibility = View.GONE
                 renderPlannerSubscreen()
                 mapView?.invalidate()
             })

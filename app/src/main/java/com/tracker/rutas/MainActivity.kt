@@ -111,12 +111,22 @@ class MainActivity : AppCompatActivity() {
     internal var plannerMapTapMode = 0
     internal var plannerOriginPt: GeoPoint? = null
     internal var plannerDestPt: GeoPoint? = null
+    internal val plannerCheckpoints = mutableListOf<GeoPoint>()
+    internal var selectedSavedPlaceIdx = 0
     internal var plannerRoadPoints = listOf<GeoPoint>()
+    internal var plannerAltitudes = listOf<Double>()
     internal var plannerDistKm = 0.0
     internal var plannerDurationSec = 0.0
     internal var plannerUrbanKm = 0.0
     internal var plannerSecKm = 0.0
     internal var plannerHwyKm = 0.0
+    internal var plannerElevGainM = 0.0
+    internal var plannerElevLossM = 0.0
+    internal var plannerCoastSailKm = 0.0
+    internal var plannerSavedFuelLiters = 0.0
+    internal var plannerDownhillReductionZones = 0
+    internal var plannerTrafficBrakes = 0
+    internal var plannerTerrainBrakes = 0
     internal var plannerExpectedConsL100 = 6.8
     internal var plannerMarketFuelPrice = 1.589
     internal var plannerKnownMatchRatio = 0.0
@@ -125,6 +135,32 @@ class MainActivity : AppCompatActivity() {
     internal var plannerBrakePenaltyL100 = 0.0
     internal var isCalculatingPlanner = false
     internal var activeGuideRoutePoints = listOf<GeoPoint>()
+    internal var activeGuideCheckpoints = listOf<GeoPoint>()
+    internal var plannerRouteRadars = listOf<RouteRadarItem>()
+    internal var activeRouteRadars = listOf<RouteRadarItem>()
+    internal val dismissedRadarIds = mutableSetOf<String>()
+    internal var activeAlertRadarId: String? = null
+    internal var radarAlertCountdownSec = 0
+    internal var radarPopupCard: LinearLayout? = null
+    internal var tvRadarPopupTitle: TextView? = null
+    internal var tvRadarPopupSub: TextView? = null
+    internal var btnRadarPopupAccept: Button? = null
+    internal val radarAlertHandler = Handler(Looper.getMainLooper())
+    internal val radarAlertTickRunnable = object : Runnable {
+        override fun run() {
+            if (radarAlertCountdownSec > 0) {
+                radarAlertCountdownSec--
+                btnRadarPopupAccept?.text = tr("✓ ACEPTAR (${radarAlertCountdownSec}s)", "✓ ACCEPT (${radarAlertCountdownSec}s)")
+                if (radarAlertCountdownSec <= 0) {
+                    activeAlertRadarId?.let { dismissedRadarIds.add(it) }
+                    activeAlertRadarId = null
+                    radarPopupCard?.visibility = View.GONE
+                } else {
+                    radarAlertHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+    }
     internal var bottomDockButtons = mutableListOf<LinearLayout>()
 
     internal var recentFilterCarId = -1L
@@ -185,6 +221,7 @@ class MainActivity : AppCompatActivity() {
                 mapView?.controller?.setZoom(16.5)
                 mapView?.controller?.animateTo(pt)
             }
+            checkRadarProximityAlerts(pt)
             mapView?.invalidate()
             stageMap?.invalidate()
             plannerMap?.invalidate()
@@ -381,7 +418,9 @@ class MainActivity : AppCompatActivity() {
             isBikeMode = { if (TrackService.isTracking) isActiveVehicleBike() else savedRouteIsBike },
             getMaxPt = { if (TrackService.isTracking) TrackService.maxSpeedPoint else savedRouteMaxPoint },
             getMaxSpd = { if (TrackService.isTracking) TrackService.maxSpeedKmh else savedRouteMaxSpeedVal },
-            getGuidePoints = { activeGuideRoutePoints }
+            getGuidePoints = { activeGuideRoutePoints },
+            getCheckpoints = { activeGuideCheckpoints },
+            getRadars = { activeRouteRadars }
         ))
         mapView = mView
         applyMapDarkMode(mView)
@@ -519,6 +558,35 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
         }
         topStack.addView(tvPauseBanner)
+
+        val rPopup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBox("#F51E1B4B", 28f, "#F43F5E", 4)
+            setPadding(24, 18, 24, 18)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 12 }
+        }
+        tvRadarPopupTitle = label("🚨 RADAR DE VELOCIDAD", 18f, "#FBBF24", true).apply { gravity = Gravity.CENTER }
+        tvRadarPopupSub = label("Límite: 100 km/h • A 480 m", 14f, "#F8FAFC", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 12)
+        }
+        btnRadarPopupAccept = modernButton(tr("✓ ACEPTAR (20s)", "✓ ACCEPT (20s)"), "#F43F5E", "#FFFFFF") {
+            radarAlertHandler.removeCallbacks(radarAlertTickRunnable)
+            activeAlertRadarId?.let { dismissedRadarIds.add(it) }
+            activeAlertRadarId = null
+            radarAlertCountdownSec = 0
+            rPopup.visibility = View.GONE
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        rPopup.addView(tvRadarPopupTitle)
+        rPopup.addView(tvRadarPopupSub)
+        rPopup.addView(btnRadarPopupAccept)
+        radarPopupCard = rPopup
+        topStack.addView(rPopup)
+
         frame.addView(topStack)
 
         etConsumption = EditText(this).apply { setText(prefs.getString("last_cons", "6.8") ?: "6.8") }
@@ -799,7 +867,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        TrackService.currentGeoPoint?.let { currentUserGeoPoint = it }
+        TrackService.currentGeoPoint?.let {
+            currentUserGeoPoint = it
+            checkRadarProximityAlerts(it)
+        }
         if (TrackService.isTracking && TrackService.routePoints.isNotEmpty()) {
             mapView?.controller?.setCenter(TrackService.routePoints.last())
         }

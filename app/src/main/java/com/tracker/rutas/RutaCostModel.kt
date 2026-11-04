@@ -374,6 +374,7 @@ internal fun MainActivity.buildBackupJsonString(): String {
         put("cars", JSONArray(prefs.getString("cars_json", "[]")))
         put("trips", JSONArray(prefs.getString("history_json", "[]")))
         put("stages", JSONArray(prefs.getString("stages_json", "[]")))
+        put("savedPlaces", JSONArray(prefs.getString("saved_places_json", "[]")))
         put("activeCarId", prefs.getLong("active_car_id", -1L))
     }.toString(2)
 }
@@ -384,11 +385,13 @@ internal fun MainActivity.restoreFromBackupJsonString(jsonStr: String): Boolean 
         val cars = root.optJSONArray("cars") ?: JSONArray()
         val trips = root.optJSONArray("trips") ?: JSONArray()
         val stages = root.optJSONArray("stages") ?: JSONArray()
+        val savedPlaces = root.optJSONArray("savedPlaces") ?: JSONArray()
         val activeId = root.optLong("activeCarId", -1L)
         getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit()
             .putString("cars_json", cars.toString())
             .putString("history_json", trips.toString())
             .putString("stages_json", stages.toString())
+            .putString("saved_places_json", savedPlaces.toString())
             .putLong("active_car_id", activeId)
             .apply()
         refreshActiveCarSpinner()
@@ -488,8 +491,22 @@ internal fun MainActivity.extractRouteAltitudes(tripJson: JSONObject): List<Doub
 internal fun MainActivity.parseDoubleSafe(str: String): Double = str.replace(',', '.').toDoubleOrNull() ?: 0.0
 
 // =========================================================================================
-// FASE 2: CONSUMO APRENDIDO POR CARRETERAS RECORRIDAS (0-60 / 60-100 / >100) Y FRENAZOS
+// FASES 2 Y 3: PUNTOS GUARDADOS, CHECKPOINTS, MODO VELA 0L/100, CLASIFICADOR DE FRENAZOS Y RADARES
 // =========================================================================================
+
+internal fun MainActivity.getSavedPlacesArray(): JSONArray =
+    JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("saved_places_json", "[]"))
+
+internal fun MainActivity.saveSavedPlacesArray(arr: JSONArray) =
+    getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("saved_places_json", arr.toString()).apply()
+
+internal data class RouteRadarItem(
+    val id: String,
+    val lat: Double,
+    val lon: Double,
+    val type: String, // "SPEED" o "RED_LIGHT"
+    val maxSpeedKmh: Int
+)
 
 internal data class LearnedCarConsumption(
     val urbanL100: Double,
@@ -498,7 +515,10 @@ internal data class LearnedCarConsumption(
     val baseL100: Double,
     val tripsCount: Int,
     val totalBrakes: Int,
-    val totalAccels: Int
+    val totalAccels: Int,
+    val trafficBrakes: Int,
+    val terrainBrakes: Int,
+    val downhillReductionPts: Int
 )
 
 internal data class HistoricalSamplePt(
@@ -506,12 +526,26 @@ internal data class HistoricalSamplePt(
     val lon: Double,
     val spdKmh: Double,
     val deltaSpdKmh: Double,
+    val altM: Double,
+    val slopePct: Double,
+    val headingChangeDeg: Double,
+    val brakeCause: Int, // 0: normal, 1: tráfico/pendiente, 2: terreno (curva/rotonda/semáforo), 3: reducción en bajada/modo vela
     val tripCons: Double
 )
+
+internal fun computeBearingDeg(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val dLon = Math.toRadians(lon2 - lon1)
+    val y = kotlin.math.sin(dLon) * kotlin.math.cos(Math.toRadians(lat2))
+    val x = kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.sin(Math.toRadians(lat2)) -
+            kotlin.math.sin(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) * kotlin.math.cos(dLon)
+    return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+}
 
 internal fun MainActivity.collectCarHistoricalSamples(carId: Long): List<HistoricalSamplePt> {
     val trips = getTripsArray()
     val out = mutableListOf<HistoricalSamplePt>()
+    val distBuf = FloatArray(1)
+
     for (i in 0 until trips.length()) {
         val t = trips.getJSONObject(i)
         if (t.optLong("carId", -1L) != carId) continue
@@ -519,16 +553,57 @@ internal fun MainActivity.collectCarHistoricalSamples(carId: Long): List<Histori
         val cons = t.optDouble("consumption", 6.8).takeIf { it > 0.5 } ?: 6.8
         val avgSpd = t.optDouble("avgSpeedKmh", 50.0)
         val pts = t.optJSONArray("points") ?: continue
+        var prevLat = 0.0
+        var prevLon = 0.0
         var prevSpd = -1.0
+        var prevAlt = 0.0
+        var prevBearing = -1.0
+
         for (k in 0 until pts.length()) {
             val p = pts.getJSONArray(k)
             val lat = p.optDouble(0, 0.0)
             val lon = p.optDouble(1, 0.0)
             val spd = if (p.length() >= 3) p.optDouble(2, avgSpd) else avgSpd
+            val alt = if (p.length() >= 4) p.optDouble(3, 0.0) else 0.0
             val dSpd = if (prevSpd >= 0.0) (spd - prevSpd) else 0.0
+
+            var slopePct = 0.0
+            var headingDiff = 0.0
+            if (prevLat != 0.0 && lat != 0.0) {
+                Location.distanceBetween(prevLat, prevLon, lat, lon, distBuf)
+                val distM = distBuf[0].toDouble()
+                if (distM >= 4.0 && alt != 0.0 && prevAlt != 0.0) {
+                    slopePct = ((alt - prevAlt) / distM) * 100.0
+                }
+                if (distM >= 3.0) {
+                    val curB = computeBearingDeg(prevLat, prevLon, lat, lon)
+                    if (prevBearing >= 0.0) {
+                        var diff = abs(curB - prevBearing)
+                        if (diff > 180.0) diff = 360.0 - diff
+                        headingDiff = diff
+                    }
+                    prevBearing = curB
+                }
+            }
+
+            // Clasificación inteligente de la reducción de velocidad:
+            // 2 = Terreno (curva cerrada / rotonda por giro > 22°, o semáforo/cruce por llegada a < 12 km/h)
+            // 3 = Reducción en desnivel descendente / modo vela (pendiente <= -1.8% y coche sin acelerar dSpd <= 1.2)
+            // 1 = Frenazo por tráfico o retención en pendiente en línea recta (giro < 15° y velocidad > 15 km/h)
+            val cause = when {
+                slopePct <= -1.8 && dSpd <= 1.2 -> 3
+                dSpd <= -10.0 && (headingDiff >= 22.0 || spd < 12.0) -> 2
+                dSpd <= -10.0 -> 1
+                else -> 0
+            }
+
+            prevLat = lat
+            prevLon = lon
             prevSpd = spd
+            prevAlt = alt
+
             if (lat != 0.0 && lon != 0.0) {
-                out.add(HistoricalSamplePt(lat, lon, spd, dSpd, cons))
+                out.add(HistoricalSamplePt(lat, lon, spd, dSpd, alt, slopePct, headingDiff, cause, cons))
             }
         }
     }
@@ -555,6 +630,11 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
     var priorUrban = if (customUrban > 0.0) customUrban else baseEst * 1.25
     var priorSec = if (customSec > 0.0) customSec else baseEst * 1.02
     var priorHwy = if (customHwy > 0.0) customHwy else baseEst * 0.88
+
+    val samples = collectCarHistoricalSamples(carId)
+    val trafficCnt = samples.count { it.brakeCause == 1 }
+    val terrainCnt = samples.count { it.brakeCause == 2 }
+    val downhillRedCnt = samples.count { it.brakeCause == 3 }
 
     val trips = getTripsArray()
     var uWeightedSum = 0.0; var uWeight = 0.0
@@ -583,11 +663,10 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
                 val spd = pts.getJSONArray(k).optDouble(2, avgSpd)
                 if (prevSpd >= 0.0) {
                     val dSpd = spd - prevSpd
-                    if (dSpd <= -12.0) { tripBrakes++; globalBrakes++ }
+                    if (dSpd <= -10.0) { tripBrakes++; globalBrakes++ }
                     else if (dSpd >= 12.0) { tripAccels++; globalAccels++ }
                 }
                 prevSpd = spd
-                // Nuevos rangos: 0-60 Ciudad | 60-100 Secundaria | >100 Autopista
                 when {
                     spd < 60.0 -> uCnt++
                     spd <= 100.0 -> sCnt++
@@ -599,7 +678,6 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
             val sRatio = sCnt / totalPts
             val hRatio = hCnt / totalPts
 
-            // Si en ese viaje hubo muchos frenazos/acelerones por km, refleja conducción más agresiva
             val eventsPerKm = (tripBrakes + tripAccels) / dist.coerceAtLeast(0.5)
             val dynFactor = (1.0 + (eventsPerKm * 0.015)).coerceIn(0.95, 1.20)
 
@@ -626,8 +704,109 @@ internal fun MainActivity.calculateVehicleConsumptionProfile(carId: Long): Learn
         baseL100 = baseEst,
         tripsCount = carTrips,
         totalBrakes = globalBrakes,
-        totalAccels = globalAccels
+        totalAccels = globalAccels,
+        trafficBrakes = trafficCnt,
+        terrainBrakes = terrainCnt,
+        downhillReductionPts = downhillRedCnt
     )
+}
+
+internal fun MainActivity.fetchRouteRadarsOverpass(routePts: List<GeoPoint>): List<RouteRadarItem> {
+    if (routePts.size < 2) return emptyList()
+    val results = mutableListOf<RouteRadarItem>()
+    try {
+        var minLat = 90.0; var maxLat = -90.0; var minLon = 180.0; var maxLon = -180.0
+        for (p in routePts) {
+            if (p.latitude < minLat) minLat = p.latitude
+            if (p.latitude > maxLat) maxLat = p.latitude
+            if (p.longitude < minLon) minLon = p.longitude
+            if (p.longitude > maxLon) maxLon = p.longitude
+        }
+        val pad = 0.008
+        val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", minLat - pad, minLon - pad, maxLat + pad, maxLon + pad)
+        val query = "[out:json][timeout:8];(node["highway"="speed_camera"]($bbox);node["enforcement"="maxspeed"]($bbox);node["enforcement"="traffic_signals"]($bbox););out body;"
+        val url = URL("https://overpass-api.de/api/interpreter?data=" + java.net.URLEncoder.encode(query, "UTF-8"))
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 7000
+            setRequestProperty("User-Agent", packageName)
+        }
+        val root = JSONObject(conn.inputStream.bufferedReader().readText())
+        val elements = root.optJSONArray("elements") ?: return emptyList()
+        val dBuf = FloatArray(1)
+        val step = (routePts.size / 120).coerceAtLeast(1)
+
+        for (i in 0 until elements.length()) {
+            val el = elements.getJSONObject(i)
+            val rLat = el.optDouble("lat", 0.0)
+            val rLon = el.optDouble("lon", 0.0)
+            if (rLat == 0.0 && rLon == 0.0) continue
+
+            // Filtrar estrictamente solo los radares que caen dentro de la ruta planificada (<= 65 m de la vía)
+            var onRoute = false
+            for (k in routePts.indices step step) {
+                val rp = routePts[k]
+                Location.distanceBetween(rLat, rLon, rp.latitude, rp.longitude, dBuf)
+                if (dBuf[0] <= 65f) {
+                    onRoute = true
+                    break
+                }
+            }
+            if (!onRoute) continue
+
+            val tags = el.optJSONObject("tags")
+            val enf = tags?.optString("enforcement", "") ?: ""
+            val hwy = tags?.optString("highway", "") ?: ""
+            val maxSpdStr = tags?.optString("maxspeed", "") ?: ""
+            val maxSpd = maxSpdStr.filter { it.isDigit() }.toIntOrNull() ?: 90
+            val type = if (enf == "traffic_signals" || hwy == "traffic_signals") "RED_LIGHT" else "SPEED"
+            val id = "${el.optLong("id", i.toLong())}"
+            if (results.none { it.id == id }) {
+                results.add(RouteRadarItem(id, rLat, rLon, type, maxSpd))
+            }
+        }
+    } catch (_: Exception) {}
+    return results
+}
+
+internal fun MainActivity.checkRadarProximityAlerts(userPt: GeoPoint) {
+    val activeList = if (activeRouteRadars.isNotEmpty()) activeRouteRadars else plannerRouteRadars
+    if (activeList.isEmpty()) return
+    val dBuf = FloatArray(1)
+
+    for (rad in activeList) {
+        if (dismissedRadarIds.contains(rad.id)) continue
+        if (activeAlertRadarId == rad.id) continue
+
+        Location.distanceBetween(userPt.latitude, userPt.longitude, rad.lat, rad.lon, dBuf)
+        val distMeters = dBuf[0]
+
+        if (rad.type == "SPEED" && distMeters <= 500f) {
+            triggerRadarPopup(rad, distMeters.toInt(), 20)
+            break
+        } else if (rad.type == "RED_LIGHT" && distMeters <= 50f) {
+            triggerRadarPopup(rad, distMeters.toInt(), 10)
+            break
+        }
+    }
+}
+
+internal fun MainActivity.triggerRadarPopup(rad: RouteRadarItem, distMeters: Int, durationSec: Int) {
+    activeAlertRadarId = rad.id
+    radarAlertCountdownSec = durationSec
+    radarAlertHandler.removeCallbacks(radarAlertTickRunnable)
+
+    if (rad.type == "SPEED") {
+        tvRadarPopupTitle?.text = tr("🚨 ATENCIÓN: RADAR DE VELOCIDAD", "🚨 WARNING: SPEED CAMERA")
+        tvRadarPopupSub?.text = tr("Límite del radar: ${rad.maxSpeedKmh} km/h   •   Distancia: $distMeters m", "Camera limit: ${rad.maxSpeedKmh} km/h   •   Distance: $distMeters m")
+    } else {
+        tvRadarPopupTitle?.text = tr("🚦📷 ATENCIÓN: RADAR DE SEMÁFORO", "🚦📷 WARNING: RED-LIGHT CAMERA")
+        tvRadarPopupSub?.text = tr("Cámara de semáforo a $distMeters m", "Red-light camera in $distMeters m")
+    }
+    btnRadarPopupAccept?.text = tr("✓ ACEPTAR (${durationSec}s)", "✓ ACCEPT (${durationSec}s)")
+    radarPopupCard?.visibility = View.VISIBLE
+    radarAlertHandler.postDelayed(radarAlertTickRunnable, 1000L)
 }
 
 internal fun MainActivity.calculatePlannedRouteOsrm() {
@@ -638,7 +817,10 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
     isCalculatingPlanner = true
     renderPlannerSubscreen()
 
-    val allWaypoints = listOf(orig, dest)
+    val allWaypoints = mutableListOf<GeoPoint>()
+    allWaypoints.add(orig)
+    allWaypoints.addAll(plannerCheckpoints)
+    allWaypoints.add(dest)
 
     Thread {
         var rPts = listOf<GeoPoint>()
@@ -678,7 +860,6 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
                             val dKm = st.optDouble("distance", 0.0) / 1000.0
                             val durS = st.optDouble("duration", 1.0).coerceAtLeast(0.5)
                             val spdKmh = (dKm / (durS / 3600.0))
-                            // Rangos base por defecto: 0-60 Ciudad | 60-100 Secundaria | >100 Autopista
                             when {
                                 spdKmh < 60.0 -> osrmUrbanKm += dKm
                                 spdKmh <= 100.0 -> osrmSecKm += dKm
@@ -692,19 +873,55 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
 
         if (rPts.isEmpty()) {
             rPts = allWaypoints
-            val d = FloatArray(1)
-            Location.distanceBetween(orig.latitude, orig.longitude, dest.latitude, dest.longitude, d)
-            totalDistKm = ((d[0] / 1000.0) * 1.22).coerceAtLeast(0.1)
+            var dSum = 0.0
+            for (i in 0 until allWaypoints.size - 1) {
+                val d = FloatArray(1)
+                Location.distanceBetween(allWaypoints[i].latitude, allWaypoints[i].longitude, allWaypoints[i + 1].latitude, allWaypoints[i + 1].longitude, d)
+                dSum += d[0] / 1000.0
+            }
+            totalDistKm = (dSum * 1.22).coerceAtLeast(0.1)
             totalDurSec = (totalDistKm / 65.0) * 3600.0
             osrmUrbanKm = totalDistKm * 0.25; osrmSecKm = totalDistKm * 0.45; osrmHwyKm = totalDistKm * 0.30
         }
 
-        // Cruce espacial de la ruta con las carreteras por las que ya hemos pasado (radio 95m)
+        // 1. Obtener perfil de desniveles programados (Open-Meteo Elevation API)
+        val sampledAlts = mutableListOf<Double>()
+        try {
+            val step = (rPts.size / 25).coerceAtLeast(1)
+            val sampledPts = mutableListOf<GeoPoint>()
+            for (i in rPts.indices step step) sampledPts.add(rPts[i])
+            if (sampledPts.lastOrNull() != rPts.lastOrNull() && rPts.isNotEmpty()) sampledPts.add(rPts.last())
+
+            val lats = sampledPts.take(30).joinToString(",") { String.format(Locale.US, "%.5f", it.latitude) }
+            val lons = sampledPts.take(30).joinToString(",") { String.format(Locale.US, "%.5f", it.longitude) }
+            val elevUrl = "https://api.open-meteo.com/v1/elevation?latitude=$lats&longitude=$lons"
+            val eConn = (URL(elevUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 6000
+            }
+            val eJson = JSONObject(eConn.inputStream.bufferedReader().readText())
+            val eArr = eJson.optJSONArray("elevation")
+            if (eArr != null) {
+                for (i in 0 until eArr.length()) sampledAlts.add(eArr.optDouble(i, 650.0))
+            }
+        } catch (_: Exception) {}
+
+        var gainM = 0.0; var lossM = 0.0
+        for (i in 1 until sampledAlts.size) {
+            val diff = sampledAlts[i] - sampledAlts[i - 1]
+            if (diff > 0.5) gainM += diff else if (diff < -0.5) lossM += abs(diff)
+        }
+
+        // 2. Cruce espacial con carreteras recorridas, modo vela (0.0 L/100km en bajadas sin acelerar) y clasificación de frenazos
         val histSamples = act.collectCarHistoricalSamples(act.getActiveCarId())
         var uKm = 0.0; var sKm = 0.0; var hKm = 0.0
+        var coastSailKm = 0.0
         var matchedSegments = 0
         var totalSegments = 0
-        var routeBrakes = 0
+        var routeTrafficBrakes = 0
+        var routeTerrainBrakes = 0
+        var routeDownhillRedZones = 0
         var routeAccels = 0
         var weightedSpeedSum = 0.0
         var weightedDistSum = 0.0
@@ -714,52 +931,81 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
         val oSum = (osrmUrbanKm + osrmSecKm + osrmHwyKm).coerceAtLeast(0.01)
 
         var idx = 0
+        var segCounter = 0
         while (idx < rPts.size - 1) {
-            val nextIdx = (idx + stepStride).coerceAtMost(rPts.size - 1)
+            val nextIdx = (idx + stepStride).coerceAtMost(rPts[rPts.size - 1].let { rPts.size - 1 })
             val p1 = rPts[idx]
             val p2 = rPts[nextIdx]
             Location.distanceBetween(p1.latitude, p1.longitude, p2.latitude, p2.longitude, dBuf)
             val segKm = (dBuf[0] / 1000.0).coerceAtLeast(0.005)
             totalSegments++
 
-            // Buscar puntos históricos cercanos a este tramo de carretera (< 95 m)
+            // Calcular pendiente programada de este segmento según el perfil de altitud
+            var segSlopePct = 0.0
+            if (sampledAlts.size >= 2) {
+                val aIdx1 = ((idx.toDouble() / (rPts.size - 1).coerceAtLeast(1)) * (sampledAlts.size - 1)).toInt().coerceIn(0, sampledAlts.size - 1)
+                val aIdx2 = ((nextIdx.toDouble() / (rPts.size - 1).coerceAtLeast(1)) * (sampledAlts.size - 1)).toInt().coerceIn(0, sampledAlts.size - 1)
+                if (aIdx2 > aIdx1) {
+                    val dAlt = sampledAlts[aIdx2] - sampledAlts[aIdx1]
+                    segSlopePct = (dAlt / (segKm * 1000.0).coerceAtLeast(10.0)) * 100.0
+                }
+            }
+
             val nearby = if (histSamples.isNotEmpty()) {
                 histSamples.filter { hp ->
                     abs(hp.lat - p1.latitude) < 0.0012 && abs(hp.lon - p1.longitude) < 0.0015
                 }
             } else emptyList()
 
+            var acceleratingOnSegment = false
             if (nearby.isNotEmpty()) {
                 matchedSegments++
                 val realSpd = nearby.map { it.spdKmh }.average()
-                val brakesHere = nearby.count { it.deltaSpdKmh <= -12.0 }
-                val accelsHere = nearby.count { it.deltaSpdKmh >= 12.0 }
-                if (brakesHere > 0) routeBrakes++
-                if (accelsHere > 0) routeAccels++
+                val avgDeltaSpd = nearby.map { it.deltaSpdKmh }.average()
+                acceleratingOnSegment = avgDeltaSpd > 1.8
+
+                val tBrakes = nearby.count { it.brakeCause == 1 }
+                val gBrakes = nearby.count { it.brakeCause == 2 }
+                val dRed = nearby.count { it.brakeCause == 3 }
+                val accs = nearby.count { it.deltaSpdKmh >= 12.0 }
+
+                if (tBrakes > 0) routeTrafficBrakes++
+                if (gBrakes > 0) routeTerrainBrakes++
+                if (dRed > 0) routeDownhillRedZones++
+                if (accs > 0) routeAccels++
 
                 weightedSpeedSum += realSpd * segKm
                 weightedDistSum += segKm
 
-                // Clasificar según la velocidad real a la que el conductor circula por esa carretera
                 when {
                     realSpd < 60.0 -> uKm += segKm
                     realSpd <= 100.0 -> sKm += segKm
                     else -> hKm += segKm
                 }
+
+                // Si el coche aprendió reducción en desnivel descendente en este punto o hay bajada y no acelera -> Modo Vela (0.0 L/100km)
+                if ((segSlopePct <= -1.8 || dRed > 0) && !acceleratingOnSegment) {
+                    coastSailKm += segKm
+                }
             } else {
                 uKm += segKm * (osrmUrbanKm / oSum)
                 sKm += segKm * (osrmSecKm / oSum)
                 hKm += segKm * (osrmHwyKm / oSum)
+                if (segSlopePct <= -2.0) {
+                    coastSailKm += segKm * 0.85
+                }
             }
+
+            segCounter++
             idx = nextIdx
         }
 
-        // Re-escalar uKm, sKm, hKm para que sumen exactamente totalDistKm
         val rawMix = (uKm + sKm + hKm).coerceAtLeast(0.01)
         val scale = totalDistKm / rawMix
         uKm *= scale
         sKm *= scale
         hKm *= scale
+        coastSailKm = (coastSailKm * scale).coerceAtMost(totalDistKm * 0.45)
 
         val knownRatio = if (totalSegments > 0) (matchedSegments.toDouble() / totalSegments.toDouble()) else 0.0
         if (weightedDistSum > 0.2 && knownRatio >= 0.25) {
@@ -770,25 +1016,44 @@ internal fun MainActivity.calculatePlannedRouteOsrm() {
 
         val profile = act.calculateVehicleConsumptionProfile(act.getActiveCarId())
         val mixSum = (uKm + sKm + hKm).coerceAtLeast(0.01)
-        val weightedRoadCons = (uKm * profile.urbanL100 + sKm * profile.secondaryL100 + hKm * profile.highwayL100) / mixSum
+        val baseRoadCons = (uKm * profile.urbanL100 + sKm * profile.secondaryL100 + hKm * profile.highwayL100) / mixSum
 
-        // Penalización por frenazos y aceleraciones fuertes detectados en esas carreteras conocidas
-        val eventsDensity = (routeBrakes * 1.4 + routeAccels * 1.1) / totalDistKm.coerceAtLeast(0.5)
-        val brakePenalty = (eventsDensity * 0.18).coerceIn(0.0, 1.8)
-        val finalExpectedCons = (weightedRoadCons + brakePenalty).coerceIn(2.0, 25.0)
+        // 3. Ecuación final con Modo Vela (0.0 L/100km en tramos descendentes sin acelerar), subida y clasificación de frenazos
+        val poweredKm = (totalDistKm - coastSailKm).coerceAtLeast(0.05)
+        val savedLitersBySail = (coastSailKm / 100.0) * baseRoadCons
+        val consAfterSail = (baseRoadCons * (poweredKm / totalDistKm.coerceAtLeast(0.1)))
+
+        val climbPenalty = (gainM / 100.0) * 0.12
+        // Diferenciamos frenazo de tráfico (mayor pérdida energética) vs frenazo de terreno (curva/rotonda/semáforo)
+        val totalBrakes = routeTrafficBrakes + routeTerrainBrakes
+        val eventsDensity = (routeTrafficBrakes * 1.5 + routeTerrainBrakes * 0.9 + routeAccels * 1.1) / totalDistKm.coerceAtLeast(0.5)
+        val brakePenalty = (eventsDensity * 0.16).coerceIn(0.0, 1.8)
+        val finalExpectedCons = (consAfterSail + climbPenalty + brakePenalty).coerceIn(1.5, 25.0)
+
+        // 4. Consultar radares de velocidad y cámara de semáforo exclusivamente en la ruta
+        val radarsOnRoute = act.fetchRouteRadarsOverpass(rPts)
 
         act.runOnUiThread {
             act.plannerRoadPoints = rPts
+            act.plannerAltitudes = sampledAlts
             act.plannerDistKm = totalDistKm
             act.plannerDurationSec = totalDurSec
             act.plannerUrbanKm = uKm
             act.plannerSecKm = sKm
             act.plannerHwyKm = hKm
+            act.plannerElevGainM = gainM
+            act.plannerElevLossM = lossM
+            act.plannerCoastSailKm = coastSailKm
+            act.plannerSavedFuelLiters = savedLitersBySail
+            act.plannerDownhillReductionZones = routeDownhillRedZones
+            act.plannerTrafficBrakes = routeTrafficBrakes
+            act.plannerTerrainBrakes = routeTerrainBrakes
             act.plannerKnownMatchRatio = knownRatio
-            act.plannerDetectedBrakes = routeBrakes
+            act.plannerDetectedBrakes = totalBrakes
             act.plannerDetectedAccels = routeAccels
             act.plannerBrakePenaltyL100 = brakePenalty
             act.plannerExpectedConsL100 = finalExpectedCons
+            act.plannerRouteRadars = radarsOnRoute
             act.isCalculatingPlanner = false
             act.renderPlannerSubscreen()
         }
