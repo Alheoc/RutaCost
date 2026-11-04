@@ -1,0 +1,663 @@
+package com.tracker.rutas
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.Base64
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.car.app.CarAppService
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.*
+import androidx.car.app.validation.HostValidator
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import org.json.JSONArray
+import org.json.JSONObject
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Overlay
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.*
+import kotlin.math.abs
+import kotlin.math.max
+
+
+// =========================================================================================
+// VISTA (V) - COMPONENTES VISUALES, GRÁFICAS, OVERLAYS DE MAPA Y TARJETAS
+// =========================================================================================
+
+internal fun MainActivity.applyMapDarkMode(map: MapView?) {
+    if (map == null) return
+    if (isDarkMap) {
+        val matrix = ColorMatrix(floatArrayOf(
+            -0.85f, 0f, 0f, 0f, 235f,
+            0f, -0.82f, 0f, 0f, 240f,
+            0f, 0f, -0.72f, 0f, 250f,
+            0f, 0f, 0f, 1f, 0f
+        ))
+        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
+    } else {
+        map.overlayManager.tilesOverlay.setColorFilter(null)
+    }
+    map.invalidate()
+}
+
+
+internal fun MainActivity.getHeatmapLegendText(isBike: Boolean): String {
+    return if (isBike) {
+        "🚵 MTB/VMP:  🟢 <15   🟡 15-25   🟠 25-38   🔴 >38 km/h"
+    } else {
+        "🚘 Coche:  🟢 <50   🟡 50-90   🟠 90-120   🔴 >120 km/h"
+    }
+}
+
+internal fun MainActivity.speedToColor(spd: Double, isBike: Boolean = false): Int {
+    return if (isBike) {
+        when {
+            spd < 15.0 -> Color.parseColor("#10B981")
+            spd < 25.0 -> Color.parseColor("#FACC15")
+            spd < 38.0 -> Color.parseColor("#FB923C")
+            else -> Color.parseColor("#F43F5E")
+        }
+    } else {
+        when {
+            spd < 50.0 -> Color.parseColor("#10B981")
+            spd < 90.0 -> Color.parseColor("#FACC15")
+            spd < 120.0 -> Color.parseColor("#FB923C")
+            else -> Color.parseColor("#F43F5E")
+        }
+    }
+}
+
+
+// ==================== COMPONENTES COMUNES Y LÓGICA COMPLETA ====================
+
+internal fun MainActivity.createOneTimeTipCard(prefKey: String, titleEs: String, titleEn: String, bodyEs: String, bodyEn: String): View? {
+    val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+    if (prefs.getBoolean(prefKey, false)) return null
+
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#132238", 26f, "#38BDF8")
+        setPadding(24, 18, 24, 18)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+    }
+    val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    topRow.addView(label("💡 ${tr(titleEs, titleEn)}", 13f, "#38BDF8", true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+    topRow.addView(modernButton(tr("Entendido ✓", "Got it ✓"), "#38BDF8", "#0B0F19") {
+        prefs.edit().putBoolean(prefKey, true).apply()
+        card.visibility = View.GONE
+    }.apply { textSize = 11f; setPadding(18, 6, 18, 6) })
+    card.addView(topRow)
+    card.addView(label(tr(bodyEs, bodyEn), 12f, "#CBD5E1").apply { setPadding(0, 6, 0, 0) })
+    return card
+}
+
+internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
+    return GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusDp
+        setColor(Color.parseColor(fillHex))
+        if (strokeHex != null) setStroke(strokeWidthPx, Color.parseColor(strokeHex))
+    }
+}
+
+internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
+    return Button(this).apply {
+        text = txt
+        textSize = 13f
+        isAllCaps = false
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor(txtHex))
+        background = roundedBox(bgHex, 24f)
+        setPadding(24, 16, 24, 16)
+        setOnClickListener { onClick() }
+    }
+}
+
+@SuppressLint("ClickableViewAccessibility")
+internal fun MainActivity.lockMapTouchScroll(map: MapView) {
+    map.setOnTouchListener { v, event ->
+        when (event.action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        false
+    }
+}
+
+internal fun MainActivity.createInteractiveMapControls(
+    initialHeatmap: Boolean,
+    isBike: Boolean = false,
+    onToggleHeatmap: (Boolean) -> Unit,
+    onCenterUser: () -> Unit
+): View {
+    var heatmapActive = initialHeatmap
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(6, 4, 6, 2) }
+    val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+    val btnLocate = modernButton(tr("🎯 Mi ubicación", "🎯 My location"), "#1E293B", "#38BDF8") { onCenterUser() }.apply {
+        textSize = 13f
+        setPadding(22, 16, 22, 16)
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
+    }
+    btnRow.addView(btnLocate)
+
+    val legendRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        background = roundedBox("#0F172A", 18f, "#1E293B")
+        setPadding(14, 10, 14, 10)
+        visibility = if (heatmapActive) View.VISIBLE else View.GONE
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+    }
+    legendRow.addView(label(getHeatmapLegendText(isBike), 11f, "#E2E8F0", true))
+
+    val btnHeat = Button(this).apply {
+        text = if (heatmapActive) tr("🔥 Calor: ON", "🔥 Heatmap: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
+        textSize = 13f
+        isAllCaps = false
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+        background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
+        setPadding(24, 16, 24, 16)
+        setOnClickListener {
+            heatmapActive = !heatmapActive
+            text = if (heatmapActive) tr("🔥 Calor: ON", "🔥 Heatmap: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
+            setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+            background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
+            legendRow.visibility = if (heatmapActive) View.VISIBLE else View.GONE
+            onToggleHeatmap(heatmapActive)
+        }
+    }
+    btnRow.addView(btnHeat)
+    box.addView(btnRow)
+    box.addView(legendRow)
+    return box
+}
+
+internal fun MainActivity.createSpeedGraphView(
+    speedsA: List<Double>,
+    labelA: String = "",
+    speedsB: List<Double>? = null,
+    labelB: String = "",
+    isBike: Boolean = false
+): View {
+    return object : View(this) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
+        private val curvePaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val curvePaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); strokeWidth = 5f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val padL = 68f; val padR = 24f; val padT = 32f; val padB = 42f
+            val gw = w - padL - padR
+            val gh = h - padT - padB
+
+            canvas.drawRoundRect(RectF(0f, 0f, w, h), 22f, 22f, bgPaint)
+            if (speedsA.isEmpty() && (speedsB == null || speedsB.isEmpty())) {
+                canvas.drawText(tr("Sin datos de velocidad", "No speed data"), padL, h / 2f, txtPaint)
+                return
+            }
+
+            val minFloor = if (isBike) 35.0 else 100.0
+            val maxVal = max(speedsA.maxOrNull() ?: minFloor, speedsB?.maxOrNull() ?: 0.0).coerceAtLeast(minFloor) * 1.1
+
+            for (step in 0..3) {
+                val ratio = step / 3f
+                val y = padT + gh * (1f - ratio)
+                canvas.drawLine(padL, y, w - padR, y, gridPaint)
+                canvas.drawText("${(maxVal * ratio).toInt()}", 14f, y + 8f, txtPaint)
+            }
+
+            if (speedsA.size >= 2) {
+                for (i in 0 until speedsA.size - 1) {
+                    val x1 = padL + (i.toFloat() / (speedsA.size - 1)) * gw
+                    val y1 = padT + gh * (1f - (speedsA[i] / maxVal).toFloat())
+                    val x2 = padL + ((i + 1).toFloat() / (speedsA.size - 1)) * gw
+                    val y2 = padT + gh * (1f - (speedsA[i + 1] / maxVal).toFloat())
+                    curvePaintA.color = if (speedsB == null) speedToColor(speedsA[i + 1], isBike) else Color.parseColor("#38BDF8")
+                    canvas.drawLine(x1, y1, x2, y2, curvePaintA)
+                }
+            }
+
+            if (speedsB != null && speedsB.size >= 2) {
+                for (i in 0 until speedsB.size - 1) {
+                    val x1 = padL + (i.toFloat() / (speedsB.size - 1)) * gw
+                    val y1 = padT + gh * (1f - (speedsB[i] / maxVal).toFloat())
+                    val x2 = padL + ((i + 1).toFloat() / (speedsB.size - 1)) * gw
+                    val y2 = padT + gh * (1f - (speedsB[i + 1] / maxVal).toFloat())
+                    canvas.drawLine(x1, y1, x2, y2, curvePaintB)
+                }
+            }
+
+            if (speedsB != null) {
+                txtPaint.color = Color.parseColor("#38BDF8")
+                canvas.drawText("🔵 $labelA", padL, h - 10f, txtPaint)
+                txtPaint.color = Color.parseColor("#F43F5E")
+                canvas.drawText("🔴 $labelB", padL + gw / 2f, h - 10f, txtPaint)
+            } else {
+                val avg = speedsA.average()
+                val peak = speedsA.maxOrNull() ?: 0.0
+                txtPaint.color = Color.parseColor("#E2E8F0")
+                canvas.drawText("${tr("Media", "Avg")}: ${String.format("%.1f", avg)} km/h   •   ${tr("Punta", "Peak")}: ${String.format("%.0f", peak)} km/h", padL, h - 10f, txtPaint)
+            }
+        }
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 280).apply { topMargin = 8; bottomMargin = 12 }
+    }
+}
+
+internal fun MainActivity.createElevationGraphView(altitudes: List<Double>, totalDistKm: Double): View {
+    return object : View(this) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 16, 185, 129); style = Paint.Style.FILL }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val padL = 76f; val padR = 24f; val padT = 32f; val padB = 42f
+            val gw = w - padL - padR
+            val gh = h - padT - padB
+
+            canvas.drawRoundRect(RectF(0f, 0f, w, h), 22f, 22f, bgPaint)
+            val validAlts = altitudes.filter { it != 0.0 }
+            if (validAlts.size < 2) {
+                canvas.drawText(tr("Sin datos de desnivel GPS en esta ruta", "No GPS elevation data on this route"), padL, h / 2f, txtPaint)
+                return
+            }
+
+            val minAlt = (validAlts.minOrNull() ?: 0.0) - 5.0
+            val maxAlt = (validAlts.maxOrNull() ?: 100.0).coerceAtLeast(minAlt + 20.0) + 5.0
+            val span = (maxAlt - minAlt).coerceAtLeast(10.0)
+
+            for (step in 0..3) {
+                val ratio = step / 3f
+                val y = padT + gh * (1f - ratio)
+                canvas.drawLine(padL, y, w - padR, y, gridPaint)
+                canvas.drawText("${(minAlt + span * ratio).toInt()}m", 10f, y + 8f, txtPaint)
+            }
+
+            val pathFill = Path()
+            val pathStroke = Path()
+            for (i in validAlts.indices) {
+                val x = padL + (i.toFloat() / (validAlts.size - 1)) * gw
+                val y = padT + gh * (1f - ((validAlts[i] - minAlt) / span).toFloat())
+                if (i == 0) {
+                    pathFill.moveTo(x, padT + gh)
+                    pathFill.lineTo(x, y)
+                    pathStroke.moveTo(x, y)
+                } else {
+                    pathFill.lineTo(x, y)
+                    pathStroke.lineTo(x, y)
+                }
+                if (i == validAlts.size - 1) {
+                    pathFill.lineTo(x, padT + gh)
+                    pathFill.close()
+                }
+            }
+            canvas.drawPath(pathFill, fillPaint)
+            canvas.drawPath(pathStroke, linePaint)
+
+            var gain = 0.0
+            for (i in 1 until validAlts.size) {
+                val diff = validAlts[i] - validAlts[i - 1]
+                if (diff > 0.4) gain += diff
+            }
+            val maxSlope = if (totalDistKm > 0.05) ((validAlts.maxOrNull()!! - validAlts.minOrNull()!!) / (totalDistKm * 1000.0)) * 100.0 else 0.0
+            txtPaint.color = Color.parseColor("#E2E8F0")
+            canvas.drawText(
+                "⛰️ Máx: ${validAlts.maxOrNull()!!.toInt()} m   •   Desnivel +: +${gain.toInt()} m   •   Pend. media: ${String.format(Locale.US, "%.1f", maxSlope)}%",
+                padL, h - 10f, txtPaint
+            )
+        }
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 280).apply { topMargin = 8; bottomMargin = 12 }
+    }
+}
+
+internal fun MainActivity.createSelectableGraphSection(
+    speeds: List<Double>,
+    altitudes: List<Double>,
+    totalDistKm: Double,
+    isBike: Boolean
+): View {
+    val wrapper = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+    }
+    val headerRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBox("#161F30", 20f, "#26334D")
+        setPadding(18, 8, 14, 8)
+    }
+    headerRow.addView(label(tr("📊 GRÁFICA:", "📊 CHART:"), 12f, "#38BDF8", true).apply { setPadding(0, 0, 12, 0) })
+
+    val spGraphMode = Spinner(this).apply {
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        adapter = createModernSpinnerAdapter(listOf(
+            tr("📈 Curva de Velocidad (km/h)", "📈 Speed Curve (km/h)"),
+            tr("⛰️ Perfil de Desnivel / Altitud (m)", "⛰️ Elevation Profile (m)")
+        ))
+    }
+    headerRow.addView(spGraphMode)
+    wrapper.addView(headerRow)
+
+    val chartHolder = FrameLayout(this).apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    val speedView = createSpeedGraphView(speeds, isBike = isBike)
+    val elevView = createElevationGraphView(altitudes, totalDistKm).apply { visibility = View.GONE }
+    chartHolder.addView(speedView)
+    chartHolder.addView(elevView)
+    wrapper.addView(chartHolder)
+
+    spGraphMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+            speedView.visibility = if (pos == 0) View.VISIBLE else View.GONE
+            elevView.visibility = if (pos == 1) View.VISIBLE else View.GONE
+        }
+        override fun onNothingSelected(p: AdapterView<*>?) {}
+    }
+    return wrapper
+}
+
+internal fun MainActivity.createDynamicTelemetryCard(jsonObj: JSONObject): View {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 24f, "#38BDF8", 2)
+        setPadding(22, 18, 22, 18)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 6; bottomMargin = 12 }
+    }
+    card.addView(label(tr("🏎️ FUERZAS G Y ACELERACIONES (MEJOR MARCA)", "🏎️ G-FORCES & ACCELERATION (BEST RUN)"), 12f, "#38BDF8", true).apply { setPadding(0, 0, 0, 10) })
+
+    val latG = jsonObj.optDouble("maxLatG", 0.0)
+    val brakeG = jsonObj.optDouble("maxBrakeG", 0.0)
+    val accelG = jsonObj.optDouble("maxAccelG", 0.0)
+    val peakG = maxOf(latG, brakeG, accelG)
+
+    val gRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        background = roundedBox("#0F172A", 18f, "#1E293B")
+        setPadding(16, 12, 16, 12)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+    }
+    val gText = if (peakG > 0.02) {
+        "🌀 Pico: ${String.format(Locale.US, "%.2f", peakG)} G   |   ↔️ Curva: ${String.format(Locale.US, "%.2f", latG)} G   •   🛑 Frenada: ${String.format(Locale.US, "%.2f", brakeG)} G   •   🚀 Acel: ${String.format(Locale.US, "%.2f", accelG)} G"
+    } else {
+        tr("🌀 Fuerzas G: Sin picos significativos registrados", "🌀 G-Forces: No significant peaks recorded")
+    }
+    gRow.addView(label(gText, 12f, "#FBBF24", true))
+    card.addView(gRow)
+
+    val t0to100 = jsonObj.optDouble("best0to100Sec", 0.0)
+    val t60to100 = jsonObj.optDouble("best60to100Sec", 0.0)
+    val t80to120 = jsonObj.optDouble("best80to120Sec", 0.0)
+
+    val benchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+    fun addBenchBox(title: String, secVal: Double, colorHex: String) {
+        val b = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBox("#0F172A", 18f, "#26334D")
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 4, 0) }
+        }
+        b.addView(label(title, 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+        val valStr = if (secVal > 0.0) "${String.format(Locale.US, "%.2f", secVal)} s" else "— s"
+        b.addView(label(valStr, 15f, if (secVal > 0.0) colorHex else "#64748B", true).apply { gravity = Gravity.CENTER; setPadding(0, 4, 0, 0) })
+        benchRow.addView(b)
+    }
+
+    addBenchBox("0 - 100 km/h", t0to100, "#10B981")
+    addBenchBox("60 - 100 km/h", t60to100, "#38BDF8")
+    addBenchBox("80 - 120 km/h", t80to120, "#F43F5E")
+    card.addView(benchRow)
+
+    return card
+}
+
+internal fun MainActivity.createRouteAndMarkersOverlay(
+    isMainMap: Boolean,
+    getPoints: () -> List<GeoPoint>,
+    getSpeeds: () -> List<Double>,
+    isHeatmap: () -> Boolean,
+    isBikeMode: () -> Boolean = { false },
+    getMaxPt: () -> GeoPoint?,
+    getMaxSpd: () -> Double,
+    getStartFlag: (() -> GeoPoint?)? = null,
+    getEndFlag: (() -> GeoPoint?)? = null,
+    onMapTap: ((GeoPoint) -> Unit)? = null
+): Overlay {
+    return object : Overlay() {
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 14f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 56, 189, 248); style = Paint.Style.FILL }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0284C7"); style = Paint.Style.FILL }
+        private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); style = Paint.Style.FILL }
+        private val startPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); style = Paint.Style.FILL }
+        private val endPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); style = Paint.Style.FILL }
+        private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 15, 23, 42); style = Paint.Style.FILL }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); textSize = 25f; typeface = Typeface.DEFAULT_BOLD }
+
+        override fun onSingleTapConfirmed(e: MotionEvent?, mapView: MapView?): Boolean {
+            if (onMapTap != null && e != null && mapView != null) {
+                val gp = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
+                onMapTap(gp)
+                return true
+            }
+            return super.onSingleTapConfirmed(e, mapView)
+        }
+
+        override fun draw(canvas: Canvas?, map: MapView?, shadow: Boolean) {
+            if (shadow || canvas == null || map == null) return
+            val pts = getPoints()
+            val spds = getSpeeds()
+            val heat = isHeatmap()
+            val bike = isBikeMode()
+
+            if (pts.size >= 2) {
+                val p1 = Point()
+                val p2 = Point()
+                for (i in 0 until pts.size - 1) {
+                    map.projection.toPixels(pts[i], p1)
+                    map.projection.toPixels(pts[i + 1], p2)
+                    linePaint.color = if (heat && spds.isNotEmpty()) {
+                        val s = if (i + 1 < spds.size) spds[i + 1] else spds.last()
+                        speedToColor(s, bike)
+                    } else {
+                        Color.parseColor("#38BDF8")
+                    }
+                    canvas.drawLine(p1.x.toFloat(), p1.y.toFloat(), p2.x.toFloat(), p2.y.toFloat(), linePaint)
+                }
+            }
+
+            getStartFlag?.invoke()?.let { sPt ->
+                val p = Point()
+                map.projection.toPixels(sPt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 18f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 13f, startPinPaint)
+                canvas.drawText("🟢 A", p.x - 24f, p.y - 26f, textPaint)
+            }
+
+            getEndFlag?.invoke()?.let { ePt ->
+                val p = Point()
+                map.projection.toPixels(ePt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 20f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 14f, endPinPaint)
+                canvas.drawText("🏁 B (10m)", p.x - 50f, p.y - 26f, textPaint)
+            }
+
+            val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
+            if (loc != null && isMainMap) {
+                val pt = Point()
+                map.projection.toPixels(loc, pt)
+                canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 38f, haloPaint)
+                canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 17f, borderPaint)
+                canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 12f, dotPaint)
+            }
+
+            val maxPt = getMaxPt()
+            val maxSpd = getMaxSpd()
+            if (maxPt != null && maxSpd > 0.0) {
+                val p = Point()
+                map.projection.toPixels(maxPt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 18f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 13f, maxPinPaint)
+                val txt = "📍 ${String.format("%.0f", maxSpd)} km/h"
+                val tw = textPaint.measureText(txt)
+                val rect = RectF(p.x - tw / 2 - 14f, p.y - 66f, p.x + tw / 2 + 14f, p.y - 24f)
+                canvas.drawRoundRect(rect, 12f, 12f, textBgPaint)
+                canvas.drawText(txt, p.x - tw / 2, p.y - 34f, textPaint)
+            }
+        }
+    }
+}
+
+
+internal fun MainActivity.createTrophyCard(titleText: String, subText: String, unlocked: Boolean): View {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBox(if (unlocked) "#132A26" else "#161F30", 24f, if (unlocked) "#10B981" else "#26334D")
+        setPadding(22, 16, 22, 16)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+    }
+    card.addView(label(if (unlocked) "🏆" else "🔒", 20f, "#FFFFFF").apply { setPadding(0, 0, 18, 0) })
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+    col.addView(label(titleText, 14f, if (unlocked) "#FBBF24" else "#94A3B8", true))
+    col.addView(label(subText, 12f, if (unlocked) "#10B981" else "#64748B"))
+    card.addView(col)
+    return card
+}
+
+
+internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, isHighlighted: Boolean, onChanged: () -> Unit): View {
+    val dist = item.optDouble("distanceKm", 0.0)
+    val maxSpd = item.optDouble("maxSpeedKmh", 0.0)
+    val avgSpd = item.optDouble("avgSpeedKmh", 0.0)
+    val cons = item.optDouble("consumption", 0.0)
+    val price = item.optDouble("fuelPrice", 0.0)
+    val tripIsBike = item.optBoolean("isBike", isCarBike(item.optLong("carId", -1L)))
+    val lit = (dist / 100.0) * cons
+
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox(if (isHighlighted) "#1E2D4A" else "#161F30", 26f, if (isHighlighted) "#38BDF8" else "#26334D")
+        setPadding(24, 18, 24, 18)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+        setOnClickListener {
+            drawSavedRouteOnMainMap(item)
+            showTripMapAndEditDialog(index, item, onChanged)
+        }
+    }
+    val icon = if (tripIsBike) "🚵" else "🚗"
+    card.addView(label("$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
+    card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
+    if (!tripIsBike) {
+        card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
+    }
+    return card
+}
+
+
+internal fun MainActivity.label(txt: String, size: Float, hex: String, bold: Boolean = false): TextView {
+    return TextView(this).apply {
+        text = txt
+        textSize = size
+        setTextColor(Color.parseColor(hex))
+        if (bold) setTypeface(null, Typeface.BOLD)
+    }
+}
+
+internal fun MainActivity.createModernSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
+    return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+        override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
+            return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); textSize = 15f; setTypeface(null, Typeface.BOLD) }
+        }
+        override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
+            return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); setBackgroundColor(Color.parseColor("#1E293B")); setPadding(32, 28, 32, 28) }
+        }
+    }
+}
+
+internal fun MainActivity.createMetricCardWithTitle(parent: LinearLayout, title: String, initVal: String, colorHex: String): Pair<TextView, TextView> {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 26f, "#26334D")
+        setPadding(24, 18, 24, 18)
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(8, 8, 8, 8) }
+    }
+    val tvTitle = label(title, 10f, "#94A3B8", true)
+    val tvVal = label(initVal, 18f, colorHex, true).apply { setPadding(0, 4, 0, 0) }
+    card.addView(tvTitle)
+    card.addView(tvVal)
+    parent.addView(card)
+    return tvTitle to tvVal
+}
+
+internal fun MainActivity.createInputFieldWithLabel(parent: LinearLayout, hintText: String, defaultVal: String): Pair<TextView, EditText> {
+    val wrap = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(8, 0, 8, 0) }
+    }
+    val tvLbl = label(hintText, 12f, "#94A3B8")
+    val edit = EditText(this).apply {
+        setText(defaultVal)
+        setTextColor(Color.parseColor("#F8FAFC"))
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    }
+    wrap.addView(tvLbl)
+    wrap.addView(edit)
+    parent.addView(wrap)
+    return tvLbl to edit
+}
+
