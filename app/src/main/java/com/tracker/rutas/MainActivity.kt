@@ -1,3 +1,4 @@
+// ARCHIVO 1: MainActivity.kt (1077 lineas)
 package com.tracker.rutas
 
 import android.Manifest
@@ -273,9 +274,7 @@ class MainActivity : AppCompatActivity() {
                     window.attributes = lp
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                window.setFrameRateBoostOnTouchEnabled(true)
-            }
+
         } catch (_: Exception) {}
     }
 

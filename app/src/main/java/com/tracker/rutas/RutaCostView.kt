@@ -1,3 +1,4 @@
+// ARCHIVO 3: RutaCostView.kt (792 lineas)
 package com.tracker.rutas
 
 import android.Manifest

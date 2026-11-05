@@ -1,3 +1,4 @@
+// ARCHIVO 2: RutaCostModel.kt (1048 lineas)
 package com.tracker.rutas
 
 import android.Manifest
