@@ -142,14 +142,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val cost = (dist / 100.0) * cons * price
         val delta = MainActivity.liveStageDeltaText
 
-        // Radares: se evalúan también aquí para avisar en Android Auto con el móvil bloqueado
-        if (isTracking) {
-            TrackService.currentGeoPoint?.let { RadarEngine.evaluate(applicationContext, it, emptyList()) }
-        } else {
-            RadarEngine.clearAlert()
-        }
-        val radarTxt = RadarEngine.alertText
-
         val currentKey = "$speed|$delta|$isTracking|$isPaused"
         if (currentKey != lastRenderKey || cachedBitmap == null) {
             lastRenderKey = currentKey
@@ -160,7 +152,6 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
         val distStr = "${String.format(Locale.US, "%.2f", dist)} km"
 
         val mainTitle = when {
-            radarTxt.isNotEmpty() -> radarTxt
             !isTracking -> "Ruta finalizada • Pulsa Play"
             isPaused -> "⏸ EN PAUSA • $distStr$costStr"
             delta.isNotEmpty() -> "⏱ $delta  |  $distStr"

@@ -491,7 +491,7 @@ internal fun MainActivity.extractRouteAltitudes(tripJson: JSONObject): List<Doub
 internal fun MainActivity.parseDoubleSafe(str: String): Double = str.replace(',', '.').toDoubleOrNull() ?: 0.0
 
 // =========================================================================================
-// FASES 2 Y 3: PUNTOS GUARDADOS, CHECKPOINTS, MODO VELA 0L/100, CLASIFICADOR DE FRENAZOS Y RADARES
+// FASES 2 Y 3: PUNTOS GUARDADOS, CHECKPOINTS, MODO VELA 0L/100 Y CLASIFICADOR DE FRENAZOS
 // =========================================================================================
 
 internal fun MainActivity.getSavedPlacesArray(): JSONArray =
