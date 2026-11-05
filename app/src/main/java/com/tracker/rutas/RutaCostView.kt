@@ -153,7 +153,10 @@ internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: Strin
 internal fun MainActivity.lockMapTouchScroll(map: MapView) {
     map.setOnTouchListener { v, event ->
         when (event.action) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                mapUserTouchMs = System.currentTimeMillis()
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
         }
         false
@@ -707,18 +710,38 @@ internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, is
     val tripIsBike = item.optBoolean("isBike", isCarBike(item.optLong("carId", -1L)))
     val lit = (dist / 100.0) * cons
 
+    val selKey = tripSelKey(index, item)
+    val isSel = historySelectMode && historySelectedKeys.contains(selKey)
     val card = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = roundedBox(if (isHighlighted) "#1E2D4A" else "#161F30", 26f, if (isHighlighted) "#38BDF8" else "#26334D")
+        background = if (isSel) roundedBox("#3B1D2A", 26f, "#F43F5E", 4)
+        else roundedBox(if (isHighlighted) "#1E2D4A" else "#161F30", 26f, if (isHighlighted) "#38BDF8" else "#26334D")
         setPadding(24, 18, 24, 18)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
         setOnClickListener {
-            drawSavedRouteOnMainMap(item)
-            showTripMapAndEditDialog(index, item, onChanged)
+            if (historySelectMode) {
+                if (!historySelectedKeys.add(selKey)) historySelectedKeys.remove(selKey)
+                if (historySelectedKeys.isEmpty()) historySelectMode = false
+                onChanged()
+            } else {
+                drawSavedRouteOnMainMap(item)
+                showTripMapAndEditDialog(index, item, onChanged)
+            }
+        }
+        // Pulsación larga: entra en modo selección para borrar varios a la vez
+        setOnLongClickListener {
+            if (!historySelectMode) {
+                historySelectMode = true
+                historySelectedKeys.clear()
+            }
+            historySelectedKeys.add(selKey)
+            onChanged()
+            true
         }
     }
     val icon = if (tripIsBike) "🚵" else "🚗"
-    card.addView(label("$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
+    val checkMark = if (historySelectMode) (if (isSel) "☑ " else "☐ ") else ""
+    card.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
     card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
     if (!tripIsBike) {
         card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
@@ -789,4 +812,97 @@ internal fun MainActivity.createInputFieldWithLabel(parent: LinearLayout, hintTe
     wrap.addView(edit)
     parent.addView(wrap)
     return tvLbl to edit
+}
+
+
+// ==================== MODO CENTRADO DE MAPAS (Tramos y Planificador) ====================
+
+/** Botón flotante 🎯: activa/desactiva el modo centrado (el mapa sigue tu ubicación). */
+internal fun MainActivity.createFollowToggleButton(initial: Boolean, onToggle: (Boolean) -> Unit): TextView {
+    var on = initial
+    val btn = TextView(this)
+    fun paint() {
+        btn.text = "🎯"
+        btn.textSize = 22f
+        btn.gravity = Gravity.CENTER
+        btn.background = roundedBox(if (on) "#38BDF8" else "#E60B0F19", 40f, "#38BDF8", 2)
+    }
+    paint()
+    btn.setOnClickListener {
+        on = !on
+        paint()
+        onToggle(on)
+    }
+    return btn
+}
+
+private fun followMapTo(m: MapView, pt: GeoPoint) {
+    val c = m.mapCenter
+    if (GeoPoint(c.latitude, c.longitude).distanceToAsDouble(pt) > 6.0) m.controller.animateTo(pt)
+}
+
+/** Si el modo centrado está activo, el mapa sigue tu posición (se pausa 6 s si lo tocas). */
+internal fun MainActivity.applyMapFollow() {
+    if (!stageMapFollow && !plannerMapFollow) return
+    val pt = TrackService.currentGeoPoint ?: currentUserGeoPoint ?: return
+    if (System.currentTimeMillis() - mapUserTouchMs < 6000L) return
+    if (stageMapFollow) stageMap?.let { followMapTo(it, pt) }
+    if (plannerMapFollow) plannerMap?.let { followMapTo(it, pt) }
+}
+
+// ==================== SELECCIÓN MÚLTIPLE EN EL HISTORIAL ====================
+
+internal fun tripSelKey(index: Int, item: JSONObject): String {
+    val id = item.optLong("id", -1L)
+    return if (id > 0L) "id$id" else "i$index"
+}
+
+/** Barra "☑ N · Borrar · Cancelar" que aparece arriba de la lista mientras hay selección. */
+internal fun MainActivity.createHistorySelectionBar(onChanged: () -> Unit): View? {
+    if (!historySelectMode) return null
+    val bar = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundedBox("#0F172A", 22f, "#F43F5E")
+        setPadding(20, 12, 20, 12)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+    }
+    bar.addView(label("☑ ${historySelectedKeys.size}", 16f, "#F8FAFC", true).apply {
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    })
+    bar.addView(modernButton(tr("🗑 Borrar", "🗑 Delete"), "#F43F5E", "#FFFFFF") {
+        confirmDeleteSelectedTrips(onChanged)
+    }.apply { textSize = 12f; setPadding(22, 12, 22, 12) })
+    bar.addView(modernButton(tr("Cancelar", "Cancel"), "#334155", "#F8FAFC") {
+        historySelectMode = false
+        historySelectedKeys.clear()
+        onChanged()
+    }.apply {
+        textSize = 12f
+        setPadding(22, 12, 22, 12)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = 8 }
+    })
+    return bar
+}
+
+internal fun MainActivity.confirmDeleteSelectedTrips(onChanged: () -> Unit) {
+    val n = historySelectedKeys.size
+    AlertDialog.Builder(this)
+        .setTitle(tr("⚠️ Borrar $n trayectos", "⚠️ Delete $n trips"))
+        .setMessage(tr("Esta acción no se puede deshacer.", "This cannot be undone."))
+        .setPositiveButton(tr("Sí, borrar", "Yes, delete")) { _, _ ->
+            val arr = getTripsArray()
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                if (!historySelectedKeys.contains(tripSelKey(i, o))) kept.put(o)
+            }
+            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", kept.toString()).apply()
+            historySelectMode = false
+            historySelectedKeys.clear()
+            onChanged()
+            renderRecentHistory()
+        }
+        .setNegativeButton(tr("Cancelar", "Cancel"), null)
+        .show()
 }

@@ -111,6 +111,7 @@ internal fun MainActivity.showRecentTripsBottomSheet() {
 
     fun populateSheetList() {
         listContainer.removeAllViews()
+        createHistorySelectionBar { populateSheetList() }?.let { listContainer.addView(it) }
         val arr = getTripsArray()
         var count = 0
         for (i in 0 until arr.length()) {
@@ -139,6 +140,10 @@ internal fun MainActivity.showRecentTripsBottomSheet() {
         .setTitle(tr("📂 Historial de Trayectos Recientes", "📂 Recent Trips History"))
         .setView(scroll)
         .setPositiveButton(tr("Cerrar", "Close"), null)
+        .setOnDismissListener {
+            historySelectMode = false
+            historySelectedKeys.clear()
+        }
         .show()
 }
 
@@ -314,6 +319,20 @@ internal fun MainActivity.renderStagesSection() {
     floatingDeltaHud.addView(tvStageLiveChrono)
     floatingDeltaHud.addView(tvStageDistToGoal)
     mapFrame.addView(floatingDeltaHud)
+    mapFrame.addView(createFollowToggleButton(stageMapFollow) { on ->
+        stageMapFollow = on
+        if (on) {
+            mapUserTouchMs = 0L
+            val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
+            if (loc != null) {
+                if (sMap.zoomLevelDouble < 15.5) sMap.controller.setZoom(16.0)
+                sMap.controller.animateTo(loc)
+            }
+        }
+        Toast.makeText(this, if (on) tr("🎯 Modo centrado: ON", "🎯 Follow mode: ON") else tr("🎯 Modo centrado: OFF", "🎯 Follow mode: OFF"), Toast.LENGTH_SHORT).show()
+    }.apply {
+        layoutParams = FrameLayout.LayoutParams(124, 124, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 20, 20) }
+    })
 
     container.addView(mapFrame)
     container.addView(createInteractiveMapControls(
@@ -1112,6 +1131,7 @@ internal fun MainActivity.renderGarageSection() {
     val selCar = (0 until cars.length()).map { cars.getJSONObject(it) }.firstOrNull { it.getLong("id") == selectedGarageCarId } ?: cars.getJSONObject(0)
     val selName = "${selCar.optString("brand")} ${selCar.optString("model")}"
     container.addView(label("📂 ${selName.uppercase()}", 14f, "#38BDF8", true).apply { setPadding(4, 20, 4, 14) })
+    createHistorySelectionBar { renderGarageSection() }?.let { container.addView(it) }
 
     var count = 0
     for (i in 0 until allTrips.length()) {
@@ -1480,6 +1500,27 @@ internal fun MainActivity.renderSettingsSection() {
     }
     prefsCard.addView(langSpinner)
 
+    prefsCard.addView(label(tr("⚡ Rendimiento de pantalla", "⚡ Screen performance"), 12f, "#94A3B8", true).apply { setPadding(4, 0, 0, 6) })
+    val perfSpinner = Spinner(this).apply {
+        adapter = createModernSpinnerAdapter(listOf(
+            tr("🚀 Normal (sin límite)", "🚀 Normal (unlimited)"),
+            tr("🔋 Ahorro de batería (60 fps)", "🔋 Battery saver (60 fps)"),
+            tr("🪫 Ultra ahorro (45 fps)", "🪫 Ultra saver (45 fps)")
+        ))
+        setSelection(prefs.getInt("perf_mode", 0).coerceIn(0, 2))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (pos != prefs.getInt("perf_mode", 0)) {
+                    prefs.edit().putInt("perf_mode", pos).apply()
+                    applyPerformanceMode()
+                }
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+    }
+    prefsCard.addView(perfSpinner)
+
     val btnDarkMap = modernButton(
         if (isDarkMap) tr("🌙 Mapa en Modo Oscuro: ACTIVADO", "🌙 Dark Mode Map: ON")
         else tr("☀️ Mapa en Modo Claro: ACTIVADO", "☀️ Light Mode Map: ON"),
@@ -1539,6 +1580,7 @@ internal fun MainActivity.renderSettingsSection() {
 internal fun MainActivity.renderRecentHistory() {
     val container = recentHistoryContainer ?: return
     container.removeAllViews()
+    createHistorySelectionBar { renderRecentHistory() }?.let { container.addView(it) }
     val arr = getTripsArray()
     var count = 0
     for (i in 0 until arr.length()) {
@@ -2130,13 +2172,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
         getStartFlag = { plannerOriginPt },
         getEndFlag = { plannerDestPt },
         getCheckpoints = { plannerCheckpoints },
-        getSavedFavorites = {
-            val arr = getSavedPlacesArray()
-            (0 until arr.length()).map { idx ->
-                val o = arr.getJSONObject(idx)
-                o.optString("name", "Fav") to GeoPoint(o.optDouble("lat"), o.optDouble("lon"))
-            }
-        },
+        getSavedFavorites = { getFavoritesForMap() },
         onMapTap = { gp ->
             when (plannerMapTapMode) {
                 1 -> {
@@ -2171,6 +2207,20 @@ internal fun MainActivity.renderPlannerSubscreen() {
         }
     ))
     pMapFrame.addView(pMap)
+    pMapFrame.addView(createFollowToggleButton(plannerMapFollow) { on ->
+        plannerMapFollow = on
+        if (on) {
+            mapUserTouchMs = 0L
+            val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
+            if (loc != null) {
+                if (pMap.zoomLevelDouble < 15.5) pMap.controller.setZoom(16.0)
+                pMap.controller.animateTo(loc)
+            }
+        }
+        Toast.makeText(act, if (on) tr("🎯 Modo centrado: ON", "🎯 Follow mode: ON") else tr("🎯 Modo centrado: OFF", "🎯 Follow mode: OFF"), Toast.LENGTH_SHORT).show()
+    }.apply {
+        layoutParams = FrameLayout.LayoutParams(124, 124, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 20, 20) }
+    })
     container.addView(pMapFrame)
 
     // DETECCIÓN AUTÓNOMA DE DESTINO HABITUAL (Solo aparece si ya has ido antes)
@@ -2313,10 +2363,17 @@ internal fun MainActivity.renderPlannerSubscreen() {
             activeGuideRoutePoints = ptsCopy
             activeGuideCheckpoints = plannerCheckpoints.toList()
             showSection(0)
-            if (ptsCopy.isNotEmpty()) {
-                val midPt = ptsCopy[ptsCopy.size / 2]
-                mapView?.controller?.setZoom(13.8)
-                mapView?.controller?.animateTo(midPt)
+            val here = currentUserGeoPoint ?: TrackService.currentGeoPoint
+            mapView?.post {
+                if (here != null) {
+                    // Zoom a tu ubicación actual para arrancar la ruta
+                    mapView?.controller?.setZoom(16.5)
+                    mapView?.controller?.animateTo(here)
+                } else if (ptsCopy.isNotEmpty()) {
+                    // Sin GPS todavía: se muestra la ruta entera
+                    mapView?.controller?.setZoom(13.8)
+                    mapView?.controller?.animateTo(ptsCopy[ptsCopy.size / 2])
+                }
             }
             mapView?.invalidate()
             Toast.makeText(act, tr("🟣 Guía fijada en el mapa", "🟣 Guide pinned on map"), Toast.LENGTH_SHORT).show()

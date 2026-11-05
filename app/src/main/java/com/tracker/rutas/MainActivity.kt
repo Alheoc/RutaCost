@@ -110,6 +110,14 @@ class MainActivity : AppCompatActivity() {
     internal var viewPlannerContainer: LinearLayout? = null
     internal var isSubscreenPlannerOpen = false
     internal var plannerMapTapMode = 0
+    // Modo centrado de los mapas de Tramos y Planificador
+    internal var stageMapFollow = false
+    internal var plannerMapFollow = false
+    internal var mapUserTouchMs = 0L
+    // Selección múltiple en el historial (pulsación larga)
+    internal var historySelectMode = false
+    internal val historySelectedKeys = mutableSetOf<String>()
+    internal var favoritesCache: List<Pair<String, GeoPoint>>? = null
     internal var plannerOriginPt: GeoPoint? = null
     internal var plannerDestPt: GeoPoint? = null
     internal val plannerCheckpoints = mutableListOf<GeoPoint>()
@@ -197,6 +205,7 @@ class MainActivity : AppCompatActivity() {
                 mapView?.controller?.setZoom(16.5)
                 mapView?.controller?.animateTo(pt)
             }
+            applyMapFollow()
             mapView?.invalidate()
             stageMap?.invalidate()
             plannerMap?.invalidate()
@@ -207,6 +216,12 @@ class MainActivity : AppCompatActivity() {
     internal val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             when {
+                historySelectMode -> {
+                    historySelectMode = false
+                    historySelectedKeys.clear()
+                    renderRecentHistory()
+                    if (currentSection == 1) renderGarageSection()
+                }
                 isSubscreenPlannerOpen && plannerMapTapMode != 0 -> {
                     plannerMapTapMode = 0
                     renderPlannerSubscreen()
@@ -241,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
         plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
 
-        unlockMaxDisplayRefreshRate()
+        applyPerformanceMode()
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#070A12"))
@@ -252,30 +267,39 @@ class MainActivity : AppCompatActivity() {
         rebuildEntireUI(currentSection)
     }
 
-    internal fun unlockMaxDisplayRefreshRate() {
+    /**
+     * Rendimiento de pantalla (Ajustes): 0 = Normal (sin límite, tasa máxima),
+     * 1 = Ahorro de batería (60 fps), 2 = Ultra ahorro (45 fps).
+     * Android solo permite las tasas que soporta la pantalla: se pide la más cercana disponible.
+     */
+    internal fun applyPerformanceMode() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val modes = display?.supportedModes
-                val bestMode = modes?.maxByOrNull { it.refreshRate }
-                if (bestMode != null) {
-                    val lp = window.attributes
-                    lp.preferredDisplayModeId = bestMode.modeId
-                    lp.preferredRefreshRate = bestMode.refreshRate
-                    window.attributes = lp
+            val mode = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getInt("perf_mode", 0)
+            @Suppress("DEPRECATION")
+            val d = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay) ?: return
+            val all = d.supportedModes
+            val cur = d.mode
+            // Solo modos con la misma resolución física (evita cambios de pantalla indeseados)
+            val same = all.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .ifEmpty { all.toList() }
+            val lp = window.attributes
+            when (mode) {
+                1 -> same.minByOrNull { Math.abs(it.refreshRate - 60f) }?.let {
+                    lp.preferredDisplayModeId = it.modeId
+                    lp.preferredRefreshRate = 60f
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                @Suppress("DEPRECATION")
-                val modes = windowManager.defaultDisplay.supportedModes
-                val bestMode = modes.maxByOrNull { it.refreshRate }
-                if (bestMode != null) {
-                    val lp = window.attributes
-                    lp.preferredDisplayModeId = bestMode.modeId
-                    lp.preferredRefreshRate = bestMode.refreshRate
-                    window.attributes = lp
+                2 -> same.minByOrNull { Math.abs(it.refreshRate - 45f) }?.let {
+                    lp.preferredDisplayModeId = it.modeId
+                    lp.preferredRefreshRate = 45f
+                }
+                else -> same.maxByOrNull { it.refreshRate }?.let {
+                    lp.preferredDisplayModeId = it.modeId
+                    lp.preferredRefreshRate = it.refreshRate
                 }
             }
-
-        } catch (_: Exception) {}
+            window.attributes = lp
+        } catch (_: Exception) {
+        }
     }
 
 
@@ -652,6 +676,8 @@ class MainActivity : AppCompatActivity() {
 
 
     internal fun showSection(pos: Int) {
+        historySelectMode = false
+        historySelectedKeys.clear()
         currentSection = pos
         isSubscreenPlannerOpen = false
         plannerMapTapMode = 0
@@ -927,7 +953,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        unlockMaxDisplayRefreshRate()
+        applyPerformanceMode()
         backCallback.isEnabled = true
         mapView?.onResume()
         stageMap?.onResume()
@@ -935,7 +961,7 @@ class MainActivity : AppCompatActivity() {
         startIdleLocationUpdates()
         updateButtonState(TrackService.isTracking)
         updateLiveUI()
-        TrackService.onUpdate = { runOnUiThread { updateLiveUI() } }
+        TrackService.onUpdate = { runOnUiThread { updateLiveUI(); applyMapFollow() } }
     }
 
     override fun onPause() {

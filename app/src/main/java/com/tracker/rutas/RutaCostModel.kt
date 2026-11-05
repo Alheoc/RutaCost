@@ -396,6 +396,7 @@ internal fun MainActivity.restoreFromBackupJsonString(jsonStr: String): Boolean 
             .putString("saved_places_json", savedPlaces.toString())
             .putLong("active_car_id", activeId)
             .apply()
+        favoritesCache = null
         refreshActiveCarSpinner()
         refreshRecentFilterSpinner()
         Toast.makeText(this, tr("✅ Datos restaurados", "✅ Data restored"), Toast.LENGTH_LONG).show()
@@ -499,8 +500,29 @@ internal fun MainActivity.parseDoubleSafe(str: String): Double = str.replace(','
 internal fun MainActivity.getSavedPlacesArray(): JSONArray =
     JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("saved_places_json", "[]"))
 
-internal fun MainActivity.saveSavedPlacesArray(arr: JSONArray) =
+internal fun MainActivity.saveSavedPlacesArray(arr: JSONArray) {
     getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("saved_places_json", arr.toString()).apply()
+    favoritesCache = null
+}
+
+/** Favoritos (nombre + punto) para dibujarlos en el mapa. Se cachean: el mapa los pide en cada fotograma. */
+internal fun MainActivity.getFavoritesForMap(): List<Pair<String, GeoPoint>> {
+    favoritesCache?.let { return it }
+    val out = mutableListOf<Pair<String, GeoPoint>>()
+    try {
+        val arr = getSavedPlacesArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val lat = o.optDouble("lat", Double.NaN)
+            val lon = o.optDouble("lon", Double.NaN)
+            if (lat.isNaN() || lon.isNaN()) continue
+            out.add(Pair(o.optString("name", "Fav"), GeoPoint(lat, lon)))
+        }
+    } catch (_: Exception) {
+    }
+    favoritesCache = out
+    return out
+}
 
 internal data class LearnedCarConsumption(
     val urbanL100: Double,
