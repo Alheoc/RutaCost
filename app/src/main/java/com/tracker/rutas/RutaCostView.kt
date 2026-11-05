@@ -517,7 +517,8 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
     getSelPt: (() -> GeoPoint?)? = null,
     getSelSpd: (() -> Double)? = null,
     getGuidePoints: (() -> List<GeoPoint>)? = null,
-    getCheckpoints: (() -> List<GeoPoint>)? = null
+    getCheckpoints: (() -> List<GeoPoint>)? = null,
+    getSavedFavorites: (() -> List<Pair<String, GeoPoint>>)? = null
 ): Overlay {
     return object : Overlay() {
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -636,6 +637,21 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 canvas.drawText("🏁 Guía B", pe.x - 45f, pe.y - 24f, textPaint)
             }
 
+            // Dibujar Puntos Favoritos guardados (⭐)
+            val favs = getSavedFavorites?.invoke() ?: emptyList()
+            for ((favName, favPt) in favs) {
+                val p = Point()
+                map.projection.toPixels(favPt, p)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 15f, borderPaint)
+                canvas.drawCircle(p.x.toFloat(), p.y.toFloat(), 11f, selPinPaint)
+                val shortFav = if (favName.length > 14) favName.take(14) + "…" else favName
+                val fTxt = "⭐ $shortFav"
+                val fw = textPaint.measureText(fTxt)
+                val fRect = RectF(p.x - fw / 2 - 10f, p.y - 56f, p.x + fw / 2 + 10f, p.y - 20f)
+                canvas.drawRoundRect(fRect, 10f, 10f, textBgPaint)
+                canvas.drawText(fTxt, p.x - fw / 2, p.y - 28f, textPaint)
+            }
+
             // Dibujar Checkpoints de la ruta planificada
             val cps = getCheckpoints?.invoke() ?: emptyList()
             cps.forEachIndexed { idx, cpPt ->
@@ -722,10 +738,22 @@ internal fun MainActivity.label(txt: String, size: Float, hex: String, bold: Boo
 internal fun MainActivity.createModernSpinnerAdapter(items: List<String>): ArrayAdapter<String> {
     return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
         override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
-            return (super.getView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); textSize = 15f; setTypeface(null, Typeface.BOLD) }
+            return (super.getView(pos, v, parent) as TextView).apply {
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
         }
         override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
-            return (super.getDropDownView(pos, v, parent) as TextView).apply { setTextColor(Color.parseColor("#F8FAFC")); setBackgroundColor(Color.parseColor("#1E293B")); setPadding(32, 28, 32, 28) }
+            return (super.getDropDownView(pos, v, parent) as TextView).apply {
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setBackgroundColor(Color.parseColor("#1E293B"))
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(32, 26, 32, 26)
+            }
         }
     }
 }

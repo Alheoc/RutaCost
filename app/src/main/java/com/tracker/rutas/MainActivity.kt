@@ -238,6 +238,9 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
+        plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
+
+        unlockMaxDisplayRefreshRate()
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#070A12"))
@@ -246,6 +249,34 @@ class MainActivity : AppCompatActivity() {
 
         checkPermissions()
         rebuildEntireUI(currentSection)
+    }
+
+    internal fun unlockMaxDisplayRefreshRate() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val modes = display?.supportedModes
+                val bestMode = modes?.maxByOrNull { it.refreshRate }
+                if (bestMode != null) {
+                    val lp = window.attributes
+                    lp.preferredDisplayModeId = bestMode.modeId
+                    lp.preferredRefreshRate = bestMode.refreshRate
+                    window.attributes = lp
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                @Suppress("DEPRECATION")
+                val modes = windowManager.defaultDisplay.supportedModes
+                val bestMode = modes.maxByOrNull { it.refreshRate }
+                if (bestMode != null) {
+                    val lp = window.attributes
+                    lp.preferredDisplayModeId = bestMode.modeId
+                    lp.preferredRefreshRate = bestMode.refreshRate
+                    window.attributes = lp
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                window.setFrameRateBoostOnTouchEnabled(true)
+            }
+        } catch (_: Exception) {}
     }
 
 
@@ -897,6 +928,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        unlockMaxDisplayRefreshRate()
         backCallback.isEnabled = true
         mapView?.onResume()
         stageMap?.onResume()

@@ -375,6 +375,7 @@ internal fun MainActivity.buildBackupJsonString(): String {
         put("trips", JSONArray(prefs.getString("history_json", "[]")))
         put("stages", JSONArray(prefs.getString("stages_json", "[]")))
         put("savedPlaces", JSONArray(prefs.getString("saved_places_json", "[]")))
+        put("lastMarketPrice", prefs.getString("last_market_price", String.format(Locale.US, "%.3f", plannerMarketFuelPrice)))
         put("activeCarId", prefs.getLong("active_car_id", -1L))
     }.toString(2)
 }
@@ -1033,6 +1034,10 @@ internal fun MainActivity.fetchOfficialMinistryFuelPrice(onFetched: (Double) -> 
             }
             if (cnt > 0) {
                 val avg = sum / cnt
+                act.getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_market_price", String.format(Locale.US, "%.3f", avg))
+                    .apply()
                 act.runOnUiThread { onFetched(avg) }
             }
         } catch (_: Exception) {
