@@ -221,7 +221,8 @@ internal fun MainActivity.renderStagesSection() {
     val mapFrame = FrameLayout(this).apply {
         background = roundedBox("#161F30", 32f, "#26334D")
         setPadding(8, 8, 8, 8)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1100).apply { bottomMargin = 18 }
+        val stageMapHeight = if (isLandscape) 520 else 1100
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, stageMapHeight).apply { bottomMargin = 18 }
     }
 
     val sMap = MapView(this).apply {
@@ -1433,6 +1434,66 @@ internal fun MainActivity.renderSettingsSection() {
     container.removeAllViews()
     val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
 
+    // PÍLDORA SELECTORA DE INTERFAZ: PRO NEXT-GEN vs CLÁSICA
+    val uiThemeCard = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 28f, "#00E5FF", 2)
+        setPadding(24, 20, 24, 20)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+    }
+    uiThemeCard.addView(label(tr("✨ DISEÑO DE INTERFAZ (UI)", "✨ INTERFACE DESIGN (UI)"), 14f, "#00E5FF", true))
+    uiThemeCard.addView(label(
+        tr("Alterna al instante entre la interfaz Clásica y la nueva interfaz Pro Cockpit OLED (optimizada para soporte vertical y horizontal).",
+           "Switch instantly between Classic UI and the new Pro Cockpit OLED UI (optimized for portrait & landscape)."),
+        12f, "#94A3B8"
+    ).apply { setPadding(0, 4, 0, 12) })
+
+    val pillSwitchRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        background = roundedBox("#0F172A", 30f, "#26334D", 2)
+        setPadding(8, 8, 8, 8)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    val btnPillClassic = Button(this).apply {
+        text = tr("📱 UI Clásica", "📱 Classic UI")
+        textSize = 13f
+        isAllCaps = false
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor(if (!isProUi) "#0B0F19" else "#94A3B8"))
+        background = if (!isProUi) roundedBox("#38BDF8", 24f) else null
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        setOnClickListener {
+            if (isProUi) {
+                isProUi = false
+                prefs.edit().putBoolean("pro_ui_mode", false).apply()
+                rebuildEntireUI(5)
+            }
+        }
+    }
+
+    val btnPillPro = Button(this).apply {
+        text = tr("🏎️ Pro Next-Gen OLED", "🏎️ Pro Next-Gen OLED")
+        textSize = 13f
+        isAllCaps = false
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor(if (isProUi) "#05070B" else "#94A3B8"))
+        background = if (isProUi) roundedBox("#00E5FF", 24f) else null
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        setOnClickListener {
+            if (!isProUi) {
+                isProUi = true
+                prefs.edit().putBoolean("pro_ui_mode", true).apply()
+                rebuildEntireUI(5)
+            }
+        }
+    }
+
+    pillSwitchRow.addView(btnPillClassic)
+    pillSwitchRow.addView(btnPillPro)
+    uiThemeCard.addView(pillSwitchRow)
+    container.addView(uiThemeCard)
+
     val backupCard = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = roundedBox("#161F30", 28f, "#26334D")
@@ -2149,7 +2210,8 @@ internal fun MainActivity.renderPlannerSubscreen() {
     val pMapFrame = FrameLayout(act).apply {
         background = roundedBox("#161F30", 28f, "#38BDF8", 2)
         setPadding(6, 6, 6, 6)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 740).apply { bottomMargin = 14 }
+        val plannerMapHeight = if (isLandscape) 460 else 740
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, plannerMapHeight).apply { bottomMargin = 14 }
     }
     val pMap = MapView(act).apply {
         setTileSource(TileSourceFactory.MAPNIK)

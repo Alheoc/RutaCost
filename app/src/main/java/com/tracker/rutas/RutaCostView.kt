@@ -128,23 +128,41 @@ internal fun MainActivity.createOneTimeTipCard(prefKey: String, titleEs: String,
 }
 
 internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
+    val mappedFill = if (isProUi) {
+        when (fillHex.uppercase()) {
+            "#161F30" -> "#0D121F"
+            "#0F172A" -> "#080B12"
+            "#1E293B" -> "#131B2E"
+            else -> fillHex
+        }
+    } else fillHex
+
+    val mappedStroke = if (isProUi && strokeHex != null) {
+        when (strokeHex.uppercase()) {
+            "#26334D" -> "#1E293B"
+            "#38BDF8" -> "#00E5FF"
+            else -> strokeHex
+        }
+    } else strokeHex
+
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = radiusDp
-        setColor(Color.parseColor(fillHex))
-        if (strokeHex != null) setStroke(strokeWidthPx, Color.parseColor(strokeHex))
+        cornerRadius = if (isProUi) (radiusDp * 0.88f) else radiusDp
+        setColor(Color.parseColor(mappedFill))
+        if (mappedStroke != null) setStroke(strokeWidthPx, Color.parseColor(mappedStroke))
     }
 }
 
 internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
+    val finalBg = if (isProUi && bgHex.equals("#38BDF8", true)) "#00E5FF" else bgHex
     return Button(this).apply {
         text = txt
         textSize = 13f
         isAllCaps = false
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.parseColor(txtHex))
-        background = roundedBox(bgHex, 24f)
-        setPadding(24, 16, 24, 16)
+        background = roundedBox(finalBg, if (isProUi) 20f else 24f)
+        setPadding(22, 14, 22, 14)
         setOnClickListener { onClick() }
     }
 }

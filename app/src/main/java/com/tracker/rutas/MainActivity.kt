@@ -63,8 +63,11 @@ class MainActivity : AppCompatActivity() {
         var liveStageDeltaText: String = ""
     }
 
+
     internal var isEn = false
     internal var isDarkMap = true
+    internal var isProUi = true // Toggle UI Pro Next-Gen vs Clásica
+    internal var isLandscape = false
     internal var currentSection = 0
     internal fun tr(es: String, en: String): String = if (isEn) en else es
 
@@ -91,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     internal var tvDistance: TextView? = null
     internal var tvCost: TextView? = null
     internal var tvCostTitleHud: TextView? = null
+    internal var tvLiveGForceHud: TextView? = null
     internal var tvLegendMainHud: TextView? = null
     internal var btnOpenPlannerMain: Button? = null
     internal var tvPauseBanner: TextView? = null
@@ -254,17 +258,38 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
+        isProUi = prefs.getBoolean("pro_ui_mode", true)
+        isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
 
         applyPerformanceMode()
 
         rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#070A12"))
+            setBackgroundColor(Color.parseColor(if (isProUi) "#05070B" else "#070A12"))
         }
         setContentView(rootFrame)
 
         checkPermissions()
         rebuildEntireUI(currentSection)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val newLand = newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (newLand != isLandscape) {
+            isLandscape = newLand
+            val wasPlannerOpen = isSubscreenPlannerOpen
+            val savedCenter = mapView?.mapCenter?.let { GeoPoint(it.latitude, it.longitude) }
+            val savedZoom = mapView?.zoomLevelDouble ?: 16.0
+            rebuildEntireUI(currentSection)
+            if (savedCenter != null) {
+                mapView?.controller?.setZoom(savedZoom)
+                mapView?.controller?.setCenter(savedCenter)
+            }
+            if (wasPlannerOpen) {
+                openPlannerSubscreen()
+            }
+        }
     }
 
     /**
@@ -302,9 +327,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-
     internal fun rebuildEntireUI(targetSection: Int = 0) {
         currentSection = targetSection
+        isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        rootFrame.setBackgroundColor(Color.parseColor(if (isProUi) "#05070B" else "#070A12"))
         mapView?.onPause()
         stageMap?.onPause()
         plannerMap?.onPause()
@@ -322,21 +348,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================================
-    // 1. INTERFAZ COCKPIT HUD 2026
+    // 1. INTERFAZ COCKPIT HUD (SOPORTE VERTICAL + HORIZONTAL Y MODO CLÁSICO / PRO NEXT-GEN)
     // =========================================================================================
 
     internal fun buildModernCockpitUI() {
         val mainWrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
         val contentArea = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = if (isLandscape) {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            } else {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
         }
 
         viewMapContainer = buildModernHudMapScreen()
         contentArea.addView(viewMapContainer)
+
+        val padH = if (isLandscape) 24 else 32
+        val padV = if (isLandscape) 18 else 36
 
         fun createScrollablePage(): Pair<ScrollView, LinearLayout> {
             val sv = ScrollView(this).apply {
@@ -346,7 +379,7 @@ class MainActivity : AppCompatActivity() {
             }
             val ll = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(32, 36, 32, 48)
+                setPadding(padH, padV, padH, 36)
             }
             sv.addView(ll)
             contentArea.addView(sv)
@@ -362,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         }
         val stagesInner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 44)
+            setPadding(20, 18, 20, 32)
         }
         stagesScroll.addView(stagesInner)
         contentArea.addView(stagesScroll)
@@ -373,14 +406,20 @@ class MainActivity : AppCompatActivity() {
         viewSettingsContainer = createScrollablePage().second
         viewPlannerContainer = createScrollablePage().second
 
-        mainWrapper.addView(contentArea)
+        val dockBgColor = if (isProUi) "#080C14" else "#0F172A"
+        val dockStrokeColor = if (isProUi) "#1E293B" else "#26334D"
 
         val dockBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = if (isLandscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = roundedBox("#0F172A", 0f, "#26334D", 3)
-            setPadding(14, 22, 14, 26)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            background = roundedBox(dockBgColor, 0f, dockStrokeColor, 2)
+            if (isLandscape) {
+                setPadding(10, 12, 10, 12)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            } else {
+                setPadding(12, 16, 12, 20)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
         }
 
         val tabs = listOf(
@@ -396,21 +435,28 @@ class MainActivity : AppCompatActivity() {
             val tabBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(10, 18, 10, 18)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(6, 0, 6, 0)
+                if (isLandscape) {
+                    setPadding(14, 8, 14, 8)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                        setMargins(0, 3, 0, 3)
+                    }
+                } else {
+                    setPadding(8, 12, 8, 12)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(4, 0, 4, 0)
+                    }
                 }
                 val iconTv = TextView(this@MainActivity).apply {
                     text = pair.first
-                    textSize = 22f
+                    textSize = if (isLandscape) 18f else 20f
                     gravity = Gravity.CENTER
                 }
                 val labelTv = TextView(this@MainActivity).apply {
                     text = pair.second
-                    textSize = 13f
+                    textSize = if (isLandscape) 10f else 11.5f
                     gravity = Gravity.CENTER
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(0, 4, 0, 0)
+                    setPadding(0, 2, 0, 0)
                 }
                 addView(iconTv)
                 addView(labelTv)
@@ -420,15 +466,20 @@ class MainActivity : AppCompatActivity() {
             dockBar.addView(tabBox)
         }
 
-        mainWrapper.addView(dockBar)
+        if (isLandscape) {
+            mainWrapper.addView(dockBar)
+            mainWrapper.addView(contentArea)
+        } else {
+            mainWrapper.addView(contentArea)
+            mainWrapper.addView(dockBar)
+        }
         rootFrame.addView(mainWrapper)
     }
 
     internal fun buildModernHudMapScreen(): View {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
-        val frame = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
+        etConsumption = EditText(this).apply { setText(prefs.getString("last_cons", "6.8") ?: "6.8") }
+        etFuelPrice = EditText(this).apply { setText(prefs.getString("last_price", "1.55") ?: "1.55") }
 
         val mView = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK)
@@ -451,49 +502,39 @@ class MainActivity : AppCompatActivity() {
         ))
         mapView = mView
         applyMapDarkMode(mView)
-        frame.addView(mView)
 
-        val topStack = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-                setMargins(24, 24, 24, 0)
-            }
-        }
-
-        val topPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBox("#F20F172A", 36f, "#38BDF8", 2)
-            setPadding(24, 20, 24, 20)
-        }
+        val panelBg = if (isProUi) "#EB090D16" else "#F20F172A"
+        val panelStroke = if (isProUi) "#00E5FF" else "#38BDF8"
+        val accentHex = if (isProUi) "#00E5FF" else "#38BDF8"
+        val cardRadius = if (isProUi) 32f else 36f
 
         val carRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox("#161F30", 24f, "#26334D")
-            setPadding(20, 12, 16, 12)
+            background = roundedBox(if (isProUi) "#111827" else "#161F30", 22f, if (isProUi) "#1F2937" else "#26334D")
+            setPadding(16, 10, 14, 10)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = 16
+                bottomMargin = 12
             }
         }
         activeCarSpinner = Spinner(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val btnQuickAddCar = modernButton(tr("+ Vehículo", "+ Vehicle"), "#38BDF8", "#0B0F19") {
+        val btnQuickAddCar = modernButton(tr("+ Vehículo", "+ Vehicle"), accentHex, "#05070B") {
             showAddCarDialog()
         }.apply {
-            textSize = 13f
-            setPadding(22, 12, 22, 12)
+            textSize = 12f
+            setPadding(18, 10, 18, 10)
         }
         carRow.addView(activeCarSpinner)
         carRow.addView(btnQuickAddCar)
-        topPanel.addView(carRow)
 
-        val legendBanner = label(getHeatmapLegendText(isActiveVehicleBike()), 12f, "#F8FAFC", true).apply {
+        val legendBanner = label(getHeatmapLegendText(isActiveVehicleBike()), 11.5f, "#F8FAFC", true).apply {
             gravity = Gravity.CENTER
-            background = roundedBox("#E60F172A", 22f, "#F59E0B")
-            setPadding(18, 12, 18, 12)
+            background = roundedBox("#E6090D16", 20f, "#F59E0B")
+            setPadding(16, 10, 16, 10)
             visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
         }
         tvLegendMainHud = legendBanner
 
@@ -504,18 +545,18 @@ class MainActivity : AppCompatActivity() {
 
         val btnHeatQuick = Button(this).apply {
             text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
-            textSize = 12f
+            textSize = 11.5f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
-            background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
-            setPadding(10, 18, 10, 18)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+            background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#151C2C", 20f, "#26334D")
+            setPadding(8, 14, 8, 14)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
             setOnClickListener {
                 mainMapHeatmapMode = !mainMapHeatmapMode
                 text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
                 setTextColor(Color.parseColor(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
-                background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
+                background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#151C2C", 20f, "#26334D")
                 legendBanner.text = getHeatmapLegendText(isActiveVehicleBike())
                 legendBanner.visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
                 mapView?.invalidate()
@@ -524,13 +565,13 @@ class MainActivity : AppCompatActivity() {
 
         val btnCenterQuick = Button(this).apply {
             text = tr("🎯 Centrar", "🎯 Center")
-            textSize = 12f
+            textSize = 11.5f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
-            background = roundedBox("#1E293B", 24f, "#38BDF8")
-            setPadding(10, 18, 10, 18)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+            setTextColor(Color.parseColor(accentHex))
+            background = roundedBox("#151C2C", 20f, accentHex)
+            setPadding(8, 14, 8, 14)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
             setOnClickListener {
                 val loc = currentUserGeoPoint ?: TrackService.currentGeoPoint
                 if (loc != null) {
@@ -545,24 +586,24 @@ class MainActivity : AppCompatActivity() {
 
         val btnHistoryDrawer = Button(this).apply {
             text = tr("📂 Historial", "📂 History")
-            textSize = 12f
+            textSize = 11.5f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
-            background = roundedBox("#1E293B", 24f, "#334155")
-            setPadding(10, 18, 10, 18)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+            background = roundedBox("#151C2C", 20f, "#26334D")
+            setPadding(8, 14, 8, 14)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
             setOnClickListener { showRecentTripsBottomSheet() }
         }
 
         val btnOpenPlanner = Button(this@MainActivity).apply {
-            text = if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
-            textSize = 12f
+            text = if (activeGuideRoutePoints.isNotEmpty()) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Ruta A→B", "🧭 Planner")
+            textSize = 11.5f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (activeGuideRoutePoints.isNotEmpty()) "#0B0F19" else "#38BDF8"))
-            background = roundedBox(if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
-            setPadding(10, 18, 10, 18)
+            setTextColor(Color.parseColor(if (activeGuideRoutePoints.isNotEmpty()) "#0B0F19" else accentHex))
+            background = roundedBox(if (activeGuideRoutePoints.isNotEmpty()) "#FBBF24" else "#151C2C", 20f, accentHex)
+            setPadding(8, 14, 8, 14)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { openPlannerSubscreen() }
         }
@@ -572,37 +613,196 @@ class MainActivity : AppCompatActivity() {
         actionsRow.addView(btnCenterQuick)
         actionsRow.addView(btnHistoryDrawer)
         actionsRow.addView(btnOpenPlanner)
-        topPanel.addView(actionsRow)
 
+        tvPauseBanner = label("", 12.5f, "#0B0F19", true).apply {
+            background = roundedBox("#F59E0B", 20f)
+            gravity = Gravity.CENTER
+            setPadding(16, 12, 16, 12)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
+        }
+
+        tvMaxSpeed = label("0 km/h", if (isProUi) 19f else 18f, "#F43F5E", true).apply {
+            if (isProUi) typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvAvgSpeed = label("0 km/h", if (isProUi) 18f else 17f, "#F8FAFC", true).apply {
+            if (isProUi) typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvSpeed = label("0", if (isLandscape) 40f else (if (isProUi) 48f else 44f), accentHex, true).apply {
+            gravity = Gravity.CENTER
+            if (isProUi) typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvDistance = label("0.00 km", if (isProUi) 16.5f else 16f, "#F8FAFC", true).apply {
+            if (isProUi) typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvCostTitleHud = label(tr("COSTE ⛽", "COST ⛽"), 10f, "#10B981", true)
+        tvCost = label("0.00 €", if (isProUi) 18f else 17f, "#10B981", true).apply {
+            if (isProUi) typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvLiveGForceHud = label("🌀 PEAK: 0.00 G   •   ↔ 0.00 G   •   🛑 0.00 G", 11f, "#FBBF24", true).apply {
+            gravity = Gravity.CENTER
+            background = roundedBox("#0D1322", 16f, "#1E293B", 1)
+            setPadding(14, 8, 14, 8)
+            visibility = if (isProUi) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+        }
+
+        btnPauseResume = modernButton("⏸ Pausa", "#F59E0B", "#0B0F19") {
+            TrackService.toggleManualPause()
+            updateLiveUI()
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 10 }
+        }
+        btnStartStop = modernButton(tr("▶ INICIAR RUTA", "▶ START ROUTE"), "#10B981", "#05070B") { toggleTracking() }.apply {
+            textSize = 15f
+            setPadding(0, if (isLandscape) 18 else 22, 0, if (isLandscape) 18 else 22)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        if (isLandscape) {
+            val splitRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            val leftMapFrame = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f)
+            }
+            leftMapFrame.addView(mView)
+
+            val mapOverlayTop = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+                    setMargins(16, 16, 16, 0)
+                }
+            }
+            mapOverlayTop.addView(legendBanner)
+            mapOverlayTop.addView(tvPauseBanner)
+            leftMapFrame.addView(mapOverlayTop)
+
+            val rightScroll = ScrollView(this).apply {
+                isFillViewport = true
+                background = roundedBox(if (isProUi) "#070B12" else "#0B0F19", 0f, "#1E293B", 2)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            }
+            val rightCockpit = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(20, 16, 20, 16)
+            }
+
+            rightCockpit.addView(carRow)
+            rightCockpit.addView(actionsRow.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+            })
+
+            val centerCluster = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBox(if (isProUi) "#0D1322" else "#161F30", 28f, panelStroke, 2)
+                setPadding(20, 14, 20, 14)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+            }
+
+            val spdBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            spdBox.addView(tvSpeed)
+            spdBox.addView(label("KM/H", 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+
+            val sideMetrics = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f).apply { leftMargin = 14 }
+            }
+            sideMetrics.addView(label(tr("PUNTA", "PEAK"), 9.5f, "#94A3B8", true))
+            sideMetrics.addView(tvMaxSpeed.apply { setPadding(0, 0, 0, 6) })
+            sideMetrics.addView(label(tr("MEDIA", "AVG"), 9.5f, "#94A3B8", true))
+            sideMetrics.addView(tvAvgSpeed)
+
+            centerCluster.addView(spdBox)
+            centerCluster.addView(sideMetrics)
+            rightCockpit.addView(centerCluster)
+
+            val distCostRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = roundedBox("#111827", 22f, "#1E293B")
+                setPadding(18, 12, 18, 12)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+                setOnClickListener { if (!isActiveVehicleBike()) showQuickFuelAdjustDialog() }
+            }
+            val dCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            dCol.addView(label(tr("DISTANCIA", "DISTANCE"), 9.5f, "#94A3B8", true))
+            dCol.addView(tvDistance)
+
+            val cCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            cCol.addView(tvCostTitleHud)
+            cCol.addView(tvCost)
+
+            distCostRow.addView(dCol)
+            distCostRow.addView(cCol)
+            rightCockpit.addView(distCostRow)
+            rightCockpit.addView(tvLiveGForceHud)
+
+            val actionBtns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            actionBtns.addView(btnPauseResume)
+            actionBtns.addView(btnStartStop)
+            rightCockpit.addView(actionBtns)
+
+            rightScroll.addView(rightCockpit)
+            splitRow.addView(leftMapFrame)
+            splitRow.addView(rightScroll)
+            return splitRow
+        }
+
+        val frame = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        frame.addView(mView)
+
+        val topStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+                setMargins(22, 22, 22, 0)
+            }
+        }
+        val topPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox(panelBg, cardRadius, panelStroke, 2)
+            setPadding(22, 18, 22, 18)
+        }
+        topPanel.addView(carRow)
+        topPanel.addView(actionsRow)
         topStack.addView(topPanel)
         topStack.addView(legendBanner)
-
-        tvPauseBanner = label("", 13f, "#0B0F19", true).apply {
-            background = roundedBox("#F59E0B", 24f)
-            gravity = Gravity.CENTER
-            setPadding(18, 14, 18, 14)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 }
-        }
         topStack.addView(tvPauseBanner)
         frame.addView(topStack)
 
-        etConsumption = EditText(this).apply { setText(prefs.getString("last_cons", "6.8") ?: "6.8") }
-        etFuelPrice = EditText(this).apply { setText(prefs.getString("last_price", "1.55") ?: "1.55") }
-
         val bottomHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
-            setPadding(28, 22, 28, 24)
+            background = roundedBox(if (isProUi) "#EB070A12" else "#F20B0F19", 38f, panelStroke, 2)
+            setPadding(26, 20, 26, 22)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                setMargins(24, 0, 24, 24)
+                setMargins(22, 0, 22, 22)
             }
         }
 
         val telemetryGrid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
         }
 
         val leftCol = LinearLayout(this).apply {
@@ -610,22 +810,20 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         leftCol.addView(label(tr("PUNTA", "PEAK"), 10f, "#94A3B8", true))
-        tvMaxSpeed = label("0 km/h", 18f, "#F43F5E", true).apply { setPadding(0, 2, 0, 12) }
+        tvMaxSpeed?.setPadding(0, 2, 0, 10)
         leftCol.addView(tvMaxSpeed)
         leftCol.addView(label(tr("MEDIA", "AVG"), 10f, "#94A3B8", true))
-        tvAvgSpeed = label("0 km/h", 17f, "#F8FAFC", true)
         leftCol.addView(tvAvgSpeed)
 
         val centerGauge = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBox("#161F30", 38f, "#38BDF8", 3)
-            setPadding(32, 18, 32, 18)
+            background = roundedBox(if (isProUi) "#0D1322" else "#161F30", 36f, panelStroke, 3)
+            setPadding(30, 16, 30, 16)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(16, 0, 16, 0)
+                setMargins(14, 0, 14, 0)
             }
         }
-        tvSpeed = label("0", 44f, "#38BDF8", true).apply { gravity = Gravity.CENTER }
         centerGauge.addView(tvSpeed)
         centerGauge.addView(label("KM/H", 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
 
@@ -638,33 +836,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
         rightCol.addView(label(tr("DISTANCIA", "DISTANCE"), 10f, "#94A3B8", true))
-        tvDistance = label("0.00 km", 16f, "#F8FAFC", true).apply { setPadding(0, 2, 0, 12) }
+        tvDistance?.setPadding(0, 2, 0, 10)
         rightCol.addView(tvDistance)
-        tvCostTitleHud = label(tr("COSTE ⛽", "COST ⛽"), 10f, "#10B981", true)
         rightCol.addView(tvCostTitleHud)
-        tvCost = label("0.00 €", 17f, "#10B981", true)
         rightCol.addView(tvCost)
 
         telemetryGrid.addView(leftCol)
         telemetryGrid.addView(centerGauge)
         telemetryGrid.addView(rightCol)
         bottomHud.addView(telemetryGrid)
+        bottomHud.addView(tvLiveGForceHud)
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-        btnPauseResume = modernButton("⏸ Pausa", "#F59E0B", "#0B0F19") {
-            TrackService.toggleManualPause()
-            updateLiveUI()
-        }.apply {
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = 12 }
-        }
-        btnStartStop = modernButton(tr("▶ INICIAR RUTA", "▶ START ROUTE"), "#10B981", "#0B0F19") { toggleTracking() }.apply {
-            textSize = 16f
-            setPadding(0, 24, 0, 24)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         actionRow.addView(btnPauseResume)
         actionRow.addView(btnStartStop)
@@ -673,7 +858,6 @@ class MainActivity : AppCompatActivity() {
         frame.addView(bottomHud)
         return frame
     }
-
 
     internal fun showSection(pos: Int) {
         historySelectMode = false
@@ -839,6 +1023,8 @@ class MainActivity : AppCompatActivity() {
         tvMaxSpeed?.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
         tvAvgSpeed?.text = "${String.format("%.1f", avg)} km/h"
         tvDistance?.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
+        val pkG = maxOf(TrackService.maxLatG, TrackService.maxBrakeG, TrackService.maxAccelG)
+        tvLiveGForceHud?.text = "🌀 PEAK: ${String.format(Locale.US, "%.2f", pkG)}G   •   ↔ ${String.format(Locale.US, "%.2f", TrackService.maxLatG)}G   •   🛑 ${String.format(Locale.US, "%.2f", TrackService.maxBrakeG)}G   •   🚀 ${String.format(Locale.US, "%.2f", TrackService.maxAccelG)}G" 
 
         if (bike) {
             tvCostTitleHud?.visibility = View.GONE
