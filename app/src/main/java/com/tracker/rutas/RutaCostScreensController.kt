@@ -91,7 +91,7 @@ internal fun MainActivity.showQuickFuelAdjustDialog() {
 }
 
 internal fun MainActivity.showRecentTripsBottomSheet() {
-    val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0F19")) }
+    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 24) }
 
     val filterSpin = Spinner(this)
@@ -107,7 +107,16 @@ internal fun MainActivity.showRecentTripsBottomSheet() {
     filterSpin.adapter = createModernSpinnerAdapter(labels)
     filterSpin.setSelection(ids.indexOf(recentFilterCarId).coerceAtLeast(0))
 
-    val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 16, 0, 0) }
+    val listContainer = SwipeLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 16, 0, 0)
+        // Deslizar a los lados cambia de vehículo (Todos -> coche 1 -> coche 2 ...)
+        onSwipe = { dir ->
+            val n = labels.size
+            val cur = ids.indexOf(recentFilterCarId).coerceAtLeast(0)
+            filterSpin.setSelection(((cur + dir) % n + n) % n)
+        }
+    }
 
     fun populateSheetList() {
         listContainer.removeAllViews()
@@ -221,8 +230,7 @@ internal fun MainActivity.renderStagesSection() {
     val mapFrame = FrameLayout(this).apply {
         background = roundedBox("#161F30", 32f, "#26334D")
         setPadding(8, 8, 8, 8)
-        val stageMapHeight = if (isLandscape) 520 else 1100
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, stageMapHeight).apply { bottomMargin = 18 }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapH(1100)).apply { bottomMargin = 18 }
     }
 
     val sMap = MapView(this).apply {
@@ -458,7 +466,7 @@ internal fun MainActivity.renderStagesSection() {
 }
 
 internal fun MainActivity.showStageRunDetailDialog(stageObj: JSONObject, runIdx: Int, runObj: JSONObject) {
-    val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0F19")) }
+    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 20) }
 
     val pts = extractStageRunPoints(runObj, stageObj)
@@ -479,7 +487,7 @@ internal fun MainActivity.showStageRunDetailDialog(stageObj: JSONObject, runIdx:
         setMultiTouchControls(true)
         controller.setZoom(15.2)
         controller.setCenter(maxPt ?: pts.firstOrNull() ?: GeoPoint(40.4168, -3.7038))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 580).apply { bottomMargin = 10 }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapH(580)).apply { bottomMargin = 10 }
     }
     lockMapTouchScroll(dMap)
     applyMapDarkMode(dMap)
@@ -664,7 +672,7 @@ internal fun MainActivity.updateStageLiveTelemetry() {
                 val dStr = "DELTA $sign${String.format(Locale.US, "%.2f", delta)} s"
                 MainActivity.liveStageDeltaText = dStr
                 tvDeltaBig?.text = dStr
-                tvDeltaBig?.setTextColor(Color.parseColor(if (delta <= 0.0) "#10B981" else "#F43F5E"))
+                tvDeltaBig?.setTextColor(pc(if (delta <= 0.0) "#10B981" else "#F43F5E"))
             }
         }
 
@@ -686,7 +694,7 @@ internal fun MainActivity.updateStageLiveTelemetry() {
         }
     } else if (isRecordingNewStage) {
         tvDeltaBig?.text = tr("🔴 GRABANDO TRAMO", "🔴 RECORDING STAGE")
-        tvDeltaBig?.setTextColor(Color.parseColor("#FBBF24"))
+        tvDeltaBig?.setTextColor(pc("#FBBF24"))
     }
 
     stageMap?.invalidate()
@@ -770,7 +778,7 @@ internal fun MainActivity.showStageComparisonDialog(stageObj: JSONObject) {
     val runs = stageObj.optJSONArray("runs") ?: return
     if (runs.length() < 2) return
 
-    val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0F19")) }
+    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 20) }
 
     val labels = (0 until runs.length()).map {
@@ -1434,66 +1442,6 @@ internal fun MainActivity.renderSettingsSection() {
     container.removeAllViews()
     val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
 
-    // PÍLDORA SELECTORA DE INTERFAZ: PRO NEXT-GEN vs CLÁSICA
-    val uiThemeCard = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = roundedBox("#161F30", 28f, "#00E5FF", 2)
-        setPadding(24, 20, 24, 20)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
-    }
-    uiThemeCard.addView(label(tr("✨ DISEÑO DE INTERFAZ (UI)", "✨ INTERFACE DESIGN (UI)"), 14f, "#00E5FF", true))
-    uiThemeCard.addView(label(
-        tr("Alterna al instante entre la interfaz Clásica y la nueva interfaz Pro Cockpit OLED (optimizada para soporte vertical y horizontal).",
-           "Switch instantly between Classic UI and the new Pro Cockpit OLED UI (optimized for portrait & landscape)."),
-        12f, "#94A3B8"
-    ).apply { setPadding(0, 4, 0, 12) })
-
-    val pillSwitchRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        background = roundedBox("#0F172A", 30f, "#26334D", 2)
-        setPadding(8, 8, 8, 8)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-
-    val btnPillClassic = Button(this).apply {
-        text = tr("📱 UI Clásica", "📱 Classic UI")
-        textSize = 13f
-        isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor(if (!isProUi) "#0B0F19" else "#94A3B8"))
-        background = if (!isProUi) roundedBox("#38BDF8", 24f) else null
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        setOnClickListener {
-            if (isProUi) {
-                isProUi = false
-                prefs.edit().putBoolean("pro_ui_mode", false).apply()
-                rebuildEntireUI(5)
-            }
-        }
-    }
-
-    val btnPillPro = Button(this).apply {
-        text = tr("🏎️ Pro Next-Gen OLED", "🏎️ Pro Next-Gen OLED")
-        textSize = 13f
-        isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor(if (isProUi) "#05070B" else "#94A3B8"))
-        background = if (isProUi) roundedBox("#00E5FF", 24f) else null
-        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        setOnClickListener {
-            if (!isProUi) {
-                isProUi = true
-                prefs.edit().putBoolean("pro_ui_mode", true).apply()
-                rebuildEntireUI(5)
-            }
-        }
-    }
-
-    pillSwitchRow.addView(btnPillClassic)
-    pillSwitchRow.addView(btnPillPro)
-    uiThemeCard.addView(pillSwitchRow)
-    container.addView(uiThemeCard)
-
     val backupCard = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = roundedBox("#161F30", 28f, "#26334D")
@@ -1542,6 +1490,14 @@ internal fun MainActivity.renderSettingsSection() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
     }
     prefsCard.addView(label(tr("🌐 IDIOMA, MAPA Y AYUDAS", "🌐 LANGUAGE, MAP & TUTORIALS"), 15f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
+
+    prefsCard.addView(label(tr("🎨 Interfaz", "🎨 Interface"), 12f, "#94A3B8", true).apply { setPadding(4, 0, 0, 6) })
+    prefsCard.addView(createSkinPill { idx ->
+        prefs.edit().putInt("ui_skin", idx).apply()
+        Skin.premium = (idx == 1)
+        rebuildEntireUI(5)
+    })
+    prefsCard.addView(label("", 6f, "#94A3B8"))
 
     val langSpinner = Spinner(this).apply {
         adapter = createModernSpinnerAdapter(listOf("🇪🇸 Español", "🇬🇧 English"))
@@ -1670,7 +1626,7 @@ internal fun MainActivity.drawSavedRouteOnMainMap(tripJson: JSONObject) {
 }
 
 internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObject, onChanged: () -> Unit) {
-    val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0B0F19")) }
+    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 16) }
 
     val (geoPoints, routeSpds, maxPt) = extractRouteData(tripJson)
@@ -1697,7 +1653,7 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
         setMultiTouchControls(true)
         controller.setZoom(15.5)
         controller.setCenter(maxPt ?: geoPoints.firstOrNull() ?: GeoPoint(40.4168, -3.7038))
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 560).apply { bottomMargin = 10 }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapH(560)).apply { bottomMargin = 10 }
     }
     lockMapTouchScroll(detailMap)
     applyMapDarkMode(detailMap)
@@ -2021,8 +1977,8 @@ internal fun MainActivity.renderPlannerSubscreen() {
     }
     val etSearchAddress = EditText(act).apply {
         hint = tr("🔍 Buscar calle, ciudad o lugar...", "🔍 Search street, city or place...")
-        setTextColor(Color.parseColor("#F8FAFC"))
-        setHintTextColor(Color.parseColor("#64748B"))
+        setTextColor(pc("#F8FAFC"))
+        setHintTextColor(pc("#64748B"))
         textSize = 13f
         background = roundedBox("#0F172A", 18f, "#26334D")
         setPadding(18, 12, 18, 12)
@@ -2210,8 +2166,7 @@ internal fun MainActivity.renderPlannerSubscreen() {
     val pMapFrame = FrameLayout(act).apply {
         background = roundedBox("#161F30", 28f, "#38BDF8", 2)
         setPadding(6, 6, 6, 6)
-        val plannerMapHeight = if (isLandscape) 460 else 740
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, plannerMapHeight).apply { bottomMargin = 14 }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapH(740)).apply { bottomMargin = 14 }
     }
     val pMap = MapView(act).apply {
         setTileSource(TileSourceFactory.MAPNIK)

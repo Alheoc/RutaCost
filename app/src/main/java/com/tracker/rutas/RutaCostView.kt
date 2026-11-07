@@ -88,17 +88,17 @@ internal fun MainActivity.getHeatmapLegendText(isBike: Boolean): String {
 internal fun MainActivity.speedToColor(spd: Double, isBike: Boolean = false): Int {
     return if (isBike) {
         when {
-            spd < 15.0 -> Color.parseColor("#10B981")
-            spd < 25.0 -> Color.parseColor("#FACC15")
-            spd < 38.0 -> Color.parseColor("#FB923C")
-            else -> Color.parseColor("#F43F5E")
+            spd < 15.0 -> pc("#10B981")
+            spd < 25.0 -> pc("#FACC15")
+            spd < 38.0 -> pc("#FB923C")
+            else -> pc("#F43F5E")
         }
     } else {
         when {
-            spd < 50.0 -> Color.parseColor("#10B981")
-            spd < 90.0 -> Color.parseColor("#FACC15")
-            spd < 120.0 -> Color.parseColor("#FB923C")
-            else -> Color.parseColor("#F43F5E")
+            spd < 50.0 -> pc("#10B981")
+            spd < 90.0 -> pc("#FACC15")
+            spd < 120.0 -> pc("#FB923C")
+            else -> pc("#F43F5E")
         }
     }
 }
@@ -128,41 +128,40 @@ internal fun MainActivity.createOneTimeTipCard(prefKey: String, titleEs: String,
 }
 
 internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
-    val mappedFill = if (isProUi) {
-        when (fillHex.uppercase()) {
-            "#161F30" -> "#0D121F"
-            "#0F172A" -> "#080B12"
-            "#1E293B" -> "#131B2E"
-            else -> fillHex
-        }
-    } else fillHex
-
-    val mappedStroke = if (isProUi && strokeHex != null) {
-        when (strokeHex.uppercase()) {
-            "#26334D" -> "#1E293B"
-            "#38BDF8" -> "#00E5FF"
-            else -> strokeHex
-        }
-    } else strokeHex
-
+    val fill = pc(fillHex)
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        cornerRadius = if (isProUi) (radiusDp * 0.88f) else radiusDp
-        setColor(Color.parseColor(mappedFill))
-        if (mappedStroke != null) setStroke(strokeWidthPx, Color.parseColor(mappedStroke))
+        if (Skin.premium) {
+            // Premium: esquinas más amplias, degradado sutil de profundidad y filetes finos y tenues
+            cornerRadius = radiusDp * 1.15f
+            if (Color.alpha(fill) == 255 && radiusDp > 0f) {
+                orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                colors = intArrayOf(Skin.lighten(fill, 0.045f), fill)
+            } else {
+                setColor(fill)
+            }
+            if (strokeHex != null) {
+                val sc = pc(strokeHex)
+                setStroke(2, if (Skin.isAccent(sc)) Skin.withAlpha(sc, 120) else sc)
+            }
+        } else {
+            cornerRadius = radiusDp
+            setColor(fill)
+            if (strokeHex != null) setStroke(strokeWidthPx, pc(strokeHex))
+        }
     }
 }
 
 internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
-    val finalBg = if (isProUi && bgHex.equals("#38BDF8", true)) "#00E5FF" else bgHex
     return Button(this).apply {
         text = txt
         textSize = 13f
         isAllCaps = false
-        setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor(txtHex))
-        background = roundedBox(finalBg, if (isProUi) 20f else 24f)
-        setPadding(22, 14, 22, 14)
+        setTypeface(Skin.typeface(true, 13f), if (Skin.premium) Typeface.NORMAL else Typeface.BOLD)
+        if (Skin.premium) letterSpacing = 0.02f
+        setTextColor(pc(txtHex))
+        background = roundedBox(bgHex, 24f)
+        setPadding(24, 16, 24, 16)
         setOnClickListener { onClick() }
     }
 }
@@ -213,13 +212,13 @@ internal fun MainActivity.createInteractiveMapControls(
         textSize = 13f
         isAllCaps = false
         setTypeface(null, Typeface.BOLD)
-        setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+        setTextColor(pc(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
         background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
         setPadding(24, 16, 24, 16)
         setOnClickListener {
             heatmapActive = !heatmapActive
             text = if (heatmapActive) tr("🔥 Calor: ON", "🔥 Heatmap: ON") else tr("🌈 Mapa Calor", "🌈 Heatmap")
-            setTextColor(Color.parseColor(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
+            setTextColor(pc(if (heatmapActive) "#0B0F19" else "#F8FAFC"))
             background = roundedBox(if (heatmapActive) "#F59E0B" else "#334155", 22f)
             legendRow.visibility = if (heatmapActive) View.VISIBLE else View.GONE
             onToggleHeatmap(heatmapActive)
@@ -268,11 +267,11 @@ internal fun MainActivity.createSpeedGraphView(
             return super.onTouchEvent(event)
         }
 
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
-        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#0F172A"); style = Paint.Style.FILL }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
         private val curvePaintA = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-        private val curvePaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); strokeWidth = 5f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
+        private val curvePaintB = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#F43F5E"); strokeWidth = 5f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -304,7 +303,7 @@ internal fun MainActivity.createSpeedGraphView(
                     val y1 = padT + gh * (1f - (speedsA[i] / maxVal).toFloat())
                     val x2 = padL + ((i + 1).toFloat() / (speedsA.size - 1)) * gw
                     val y2 = padT + gh * (1f - (speedsA[i + 1] / maxVal).toFloat())
-                    curvePaintA.color = if (speedsB == null) speedToColor(speedsA[i + 1], isBike) else Color.parseColor("#38BDF8")
+                    curvePaintA.color = if (speedsB == null) speedToColor(speedsA[i + 1], isBike) else pc("#38BDF8")
                     canvas.drawLine(x1, y1, x2, y2, curvePaintA)
                 }
             }
@@ -333,14 +332,14 @@ internal fun MainActivity.createSpeedGraphView(
             }
 
             if (speedsB != null) {
-                txtPaint.color = Color.parseColor("#38BDF8")
+                txtPaint.color = pc("#38BDF8")
                 canvas.drawText("🔵 $labelA", padL, h - 10f, txtPaint)
-                txtPaint.color = Color.parseColor("#F43F5E")
+                txtPaint.color = pc("#F43F5E")
                 canvas.drawText("🔴 $labelB", padL + gw / 2f, h - 10f, txtPaint)
             } else {
                 val avg = speedsA.average()
                 val peak = speedsA.maxOrNull() ?: 0.0
-                txtPaint.color = Color.parseColor("#E2E8F0")
+                txtPaint.color = pc("#E2E8F0")
                 canvas.drawText("${tr("Media", "Avg")}: ${String.format("%.1f", avg)} km/h   •   ${tr("Punta", "Peak")}: ${String.format("%.0f", peak)} km/h", padL, h - 10f, txtPaint)
             }
         }
@@ -351,11 +350,11 @@ internal fun MainActivity.createSpeedGraphView(
 
 internal fun MainActivity.createElevationGraphView(altitudes: List<Double>, totalDistKm: Double): View {
     return object : View(this) {
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
-        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
-        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#0F172A"); style = Paint.Style.FILL }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#1E293B"); strokeWidth = 2f; style = Paint.Style.STROKE }
+        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#10B981"); strokeWidth = 6f; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 16, 185, 129); style = Paint.Style.FILL }
-        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#94A3B8"); textSize = 24f; typeface = Typeface.DEFAULT_BOLD }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -410,7 +409,7 @@ internal fun MainActivity.createElevationGraphView(altitudes: List<Double>, tota
                 if (diff > 0.4) gain += diff
             }
             val maxSlope = if (totalDistKm > 0.05) ((validAlts.maxOrNull()!! - validAlts.minOrNull()!!) / (totalDistKm * 1000.0)) * 100.0 else 0.0
-            txtPaint.color = Color.parseColor("#E2E8F0")
+            txtPaint.color = pc("#E2E8F0")
             canvas.drawText(
                 "⛰️ Máx: ${validAlts.maxOrNull()!!.toInt()} m   •   Desnivel +: +${gain.toInt()} m   •   Pend. media: ${String.format(Locale.US, "%.1f", maxSlope)}%",
                 padL, h - 10f, txtPaint
@@ -551,13 +550,13 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
         }
         private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 56, 189, 248); style = Paint.Style.FILL }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0284C7"); style = Paint.Style.FILL }
-        private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F43F5E"); style = Paint.Style.FILL }
-        private val startPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); style = Paint.Style.FILL }
-        private val endPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); style = Paint.Style.FILL }
-        private val selPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#38BDF8"); style = Paint.Style.FILL }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#0284C7"); style = Paint.Style.FILL }
+        private val maxPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#F43F5E"); style = Paint.Style.FILL }
+        private val startPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#10B981"); style = Paint.Style.FILL }
+        private val endPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#FBBF24"); style = Paint.Style.FILL }
+        private val selPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#38BDF8"); style = Paint.Style.FILL }
         private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 15, 23, 42); style = Paint.Style.FILL }
-        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBBF24"); textSize = 25f; typeface = Typeface.DEFAULT_BOLD }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pc("#FBBF24"); textSize = 25f; typeface = Typeface.DEFAULT_BOLD }
 
         override fun onSingleTapConfirmed(e: MotionEvent?, mapView: MapView?): Boolean {
             if (onMapTap != null && e != null && mapView != null) {
@@ -585,7 +584,7 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                         val s = if (i + 1 < spds.size) spds[i + 1] else spds.last()
                         speedToColor(s, bike)
                     } else {
-                        Color.parseColor("#38BDF8")
+                        pc("#38BDF8")
                     }
                     canvas.drawLine(p1.x.toFloat(), p1.y.toFloat(), p2.x.toFloat(), p2.y.toFloat(), linePaint)
                 }
@@ -636,7 +635,7 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                 val gp2 = Point()
                 val oldColor = linePaint.color
                 val oldWidth = linePaint.strokeWidth
-                linePaint.color = Color.parseColor("#A855F7")
+                linePaint.color = pc("#A855F7")
                 linePaint.strokeWidth = 14f
                 for (i in 0 until guidePts.size - 1) {
                     map.projection.toPixels(guidePts[i], gp1)
@@ -772,8 +771,12 @@ internal fun MainActivity.label(txt: String, size: Float, hex: String, bold: Boo
     return TextView(this).apply {
         text = txt
         textSize = size
-        setTextColor(Color.parseColor(hex))
-        if (bold) setTypeface(null, Typeface.BOLD)
+        setTextColor(pc(hex))
+        if (bold) {
+            if (Skin.premium) setTypeface(Skin.typeface(true, size), Typeface.NORMAL) else setTypeface(null, Typeface.BOLD)
+        }
+        // Premium: los rótulos pequeños en MAYÚSCULAS llevan espaciado de letras (aspecto de instrumento)
+        if (Skin.premium && size <= 13f && txt.length > 3 && txt == txt.uppercase() && txt.any { it.isLetter() }) letterSpacing = 0.08f
     }
 }
 
@@ -781,7 +784,7 @@ internal fun MainActivity.createModernSpinnerAdapter(items: List<String>): Array
     return object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
         override fun getView(pos: Int, v: View?, parent: ViewGroup): View {
             return (super.getView(pos, v, parent) as TextView).apply {
-                setTextColor(Color.parseColor("#F8FAFC"))
+                setTextColor(pc("#F8FAFC"))
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
@@ -790,8 +793,8 @@ internal fun MainActivity.createModernSpinnerAdapter(items: List<String>): Array
         }
         override fun getDropDownView(pos: Int, v: View?, parent: ViewGroup): View {
             return (super.getDropDownView(pos, v, parent) as TextView).apply {
-                setTextColor(Color.parseColor("#F8FAFC"))
-                setBackgroundColor(Color.parseColor("#1E293B"))
+                setTextColor(pc("#F8FAFC"))
+                setBackgroundColor(pc("#1E293B"))
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
                 setPadding(32, 26, 32, 26)
@@ -823,7 +826,7 @@ internal fun MainActivity.createInputFieldWithLabel(parent: LinearLayout, hintTe
     val tvLbl = label(hintText, 12f, "#94A3B8")
     val edit = EditText(this).apply {
         setText(defaultVal)
-        setTextColor(Color.parseColor("#F8FAFC"))
+        setTextColor(pc("#F8FAFC"))
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
     }
     wrap.addView(tvLbl)
