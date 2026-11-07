@@ -96,6 +96,9 @@ class MainActivity : AppCompatActivity() {
     internal var tvPauseBanner: TextView? = null
     internal var etConsumption: EditText? = null
     internal var etFuelPrice: EditText? = null
+    internal var tvElapsed: TextView? = null
+    internal var tvLiters: TextView? = null
+    internal var tvLitersTitleHud: TextView? = null
     internal var btnPauseResume: Button? = null
     internal var btnStartStop: Button? = null
     internal var recentFilterSpinner: Spinner? = null
@@ -362,12 +365,12 @@ class MainActivity : AppCompatActivity() {
         contentArea.addView(viewMapContainer)
 
         fun createScrollablePage(): Pair<ScrollView, LinearLayout> {
-            val sv = ScrollView(this).apply {
+            val sv = SwipeScrollView(this).apply {
                 isFillViewport = true
                 visibility = View.GONE
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
-            val ll = SwipeLayout(this).apply {
+            val ll = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pageHPad(32), 36, pageHPad(32), 48)
             }
@@ -377,7 +380,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         viewGarageContainer = createScrollablePage().second
-        (viewGarageContainer as? SwipeLayout)?.onSwipe = { dir -> swipeGarageVehicle(dir) }
+        (viewGarageContainer?.parent as? SwipeScrollView)?.onSwipe = { dir -> swipeGarageVehicle(dir) }
 
         val stagesScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -616,6 +619,12 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openPlannerSubscreen() }
         }
         btnOpenPlannerMain = btnOpenPlanner
+        if (Skin.premium) {
+            premiumChip(btnHeatQuick, mainMapHeatmapMode)
+            premiumChip(btnCenterQuick)
+            premiumChip(btnHistoryDrawer)
+            premiumChip(btnOpenPlanner, activeGuideRoutePoints.isNotEmpty())
+        }
 
         actionsRow.addView(btnHeatQuick)
         actionsRow.addView(btnCenterQuick)
@@ -647,13 +656,16 @@ class MainActivity : AppCompatActivity() {
 
         val bottomHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
+            background = if (Skin.premium) roundedBox("#F2000000", 46f) else roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
             setPadding(28, 22, 28, 24)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(24, 0, 24, 24)
             }
         }
 
+        if (Skin.premium) {
+            buildPremiumTelemetry(bottomHud)
+        } else {
         val telemetryGrid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -704,6 +716,7 @@ class MainActivity : AppCompatActivity() {
         telemetryGrid.addView(centerGauge)
         telemetryGrid.addView(rightCol)
         bottomHud.addView(telemetryGrid)
+        }
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -764,12 +777,14 @@ class MainActivity : AppCompatActivity() {
             labelTv?.setTextColor(pc(if (active) "#38BDF8" else "#94A3B8"))
             box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
         }
+        if (Skin.premium) styleDockPremium(pos)
 
         btnOpenPlannerMain?.apply {
             val hasGuide = activeGuideRoutePoints.size >= 2
             text = if (hasGuide) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
             setTextColor(pc(if (hasGuide) "#0B0F19" else "#38BDF8"))
             background = roundedBox(if (hasGuide) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
+            if (Skin.premium) premiumChip(this, hasGuide)
         }
 
         when (pos) {
@@ -881,14 +896,10 @@ class MainActivity : AppCompatActivity() {
 
     internal fun updateButtonState(tracking: Boolean) {
         if (tracking) {
-            btnStartStop?.text = tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE")
-            btnStartStop?.background = roundedBox("#F43F5E", 24f)
-            btnStartStop?.setTextColor(Color.WHITE)
+            styleActionButton(btnStartStop, "stop", tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE"))
             btnPauseResume?.visibility = View.VISIBLE
         } else {
-            btnStartStop?.text = tr("▶ INICIAR RUTA", "▶ START ROUTE")
-            btnStartStop?.background = roundedBox("#10B981", 24f)
-            btnStartStop?.setTextColor(pc("#0B0F19"))
+            styleActionButton(btnStartStop, "start", tr("▶ INICIAR RUTA", "▶ START ROUTE"))
             btnPauseResume?.visibility = View.GONE
             tvPauseBanner?.visibility = View.GONE
         }
@@ -906,22 +917,29 @@ class MainActivity : AppCompatActivity() {
         tvSpeed?.text = String.format("%.0f", TrackService.currentSpeedKmh)
         tvMaxSpeed?.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
         tvAvgSpeed?.text = "${String.format("%.1f", avg)} km/h"
-        tvDistance?.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
+        tvDistance?.text = if (Skin.premium) "${String.format("%.2f", dist)} km"
+        else "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
+        tvElapsed?.text = String.format("%02d:%02d", sec / 60, sec % 60)
 
         if (bike) {
             tvCostTitleHud?.visibility = View.GONE
             tvCost?.visibility = View.GONE
+            tvLitersTitleHud?.visibility = View.GONE
+            tvLiters?.visibility = View.GONE
         } else {
             tvCostTitleHud?.visibility = View.VISIBLE
             tvCost?.visibility = View.VISIBLE
-            tvCost?.text = "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)"
+            tvLitersTitleHud?.visibility = View.VISIBLE
+            tvLiters?.visibility = View.VISIBLE
+            tvCost?.text = if (Skin.premium) "${String.format("%.2f", lit * price)} €"
+            else "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)"
+            tvLiters?.text = "${String.format("%.1f", lit)} L"
         }
 
         if (TrackService.isTracking) {
             btnPauseResume?.visibility = View.VISIBLE
             if (TrackService.isPaused) {
-                btnPauseResume?.text = tr("▶ Reanudar", "▶ Resume")
-                btnPauseResume?.background = roundedBox("#10B981", 24f)
+                styleActionButton(btnPauseResume, "resume", tr("▶ Reanudar", "▶ Resume"))
                 tvPauseBanner?.visibility = View.VISIBLE
                 tvPauseBanner?.text = if (TrackService.isAutoPaused) {
                     tr("⏸ AUTO-PAUSA (+3m). Reanuda en ${TrackService.movingResumeSec}/10s", "⏸ AUTO-PAUSE. Resumes in ${TrackService.movingResumeSec}/10s")
@@ -929,8 +947,7 @@ class MainActivity : AppCompatActivity() {
                     tr("⏸ PAUSA (${TrackService.movingResumeSec}/10s)", "⏸ PAUSED (${TrackService.movingResumeSec}/10s)")
                 }
             } else {
-                btnPauseResume?.text = tr("⏸ Pausa", "⏸ Pause")
-                btnPauseResume?.background = roundedBox("#F59E0B", 24f)
+                styleActionButton(btnPauseResume, "pause", tr("⏸ Pausa", "⏸ Pause"))
                 tvPauseBanner?.visibility = View.GONE
             }
         }

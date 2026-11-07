@@ -154,7 +154,7 @@ internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, str
 
 internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
     return Button(this).apply {
-        text = txt
+        text = if (Skin.premium) Skin.clean(txt) else txt
         textSize = 13f
         isAllCaps = false
         setTypeface(Skin.typeface(true, 13f), if (Skin.premium) Typeface.NORMAL else Typeface.BOLD)
@@ -163,6 +163,7 @@ internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: Strin
         background = roundedBox(bgHex, 24f)
         setPadding(24, 16, 24, 16)
         setOnClickListener { onClick() }
+        if (Skin.premium) premiumButtonStyle(this, bgHex)
     }
 }
 
@@ -758,10 +759,29 @@ internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, is
     }
     val icon = if (tripIsBike) "🚵" else "🚗"
     val checkMark = if (historySelectMode) (if (isSel) "☑ " else "☐ ") else ""
-    card.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
-    card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
-    if (!tripIsBike) {
-        card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
+    if (Skin.premium) {
+        // Premium: nombre y fecha arriba, la distancia como cifra protagonista y los datos secundarios en una línea
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}", 14f, "#F8FAFC", true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        head.addView(label(item.optString("date"), 12f, "#94A3B8"))
+        card.addView(head)
+        val big = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(0, 8, 0, 4) }
+        big.addView(label(String.format("%.1f", dist), 34f, "#F8FAFC", true))
+        big.addView(label(" km", 14f, "#94A3B8").apply { setPadding(6, 0, 0, 8) })
+        big.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        big.addView(label("Ø ${String.format("%.0f", avgSpd)}   ▲ ${String.format("%.0f", maxSpd)} km/h", 12f, "#38BDF8").apply { setPadding(0, 0, 0, 8) })
+        card.addView(big)
+        if (!tripIsBike) {
+            card.addView(label("${String.format("%.2f", lit)} L   ·   ${String.format("%.2f", lit * price)} €", 12f, "#10B981"))
+        }
+    } else {
+        card.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
+        card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
+        if (!tripIsBike) {
+            card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
+        }
     }
     return card
 }
@@ -769,8 +789,9 @@ internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, is
 
 internal fun MainActivity.label(txt: String, size: Float, hex: String, bold: Boolean = false): TextView {
     return TextView(this).apply {
-        text = txt
+        text = if (Skin.premium && bold && size >= 15f) Skin.clean(txt) else txt
         textSize = size
+        if (Skin.premium) setLineSpacing(0f, 1.18f)
         setTextColor(pc(hex))
         if (bold) {
             if (Skin.premium) setTypeface(Skin.typeface(true, size), Typeface.NORMAL) else setTypeface(null, Typeface.BOLD)

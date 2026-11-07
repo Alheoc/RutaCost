@@ -91,7 +91,7 @@ internal fun MainActivity.showQuickFuelAdjustDialog() {
 }
 
 internal fun MainActivity.showRecentTripsBottomSheet() {
-    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
+    val scroll = SwipeScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 24) }
 
     val filterSpin = Spinner(this)
@@ -107,15 +107,15 @@ internal fun MainActivity.showRecentTripsBottomSheet() {
     filterSpin.adapter = createModernSpinnerAdapter(labels)
     filterSpin.setSelection(ids.indexOf(recentFilterCarId).coerceAtLeast(0))
 
-    val listContainer = SwipeLayout(this).apply {
+    val listContainer = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(0, 16, 0, 0)
-        // Deslizar a los lados cambia de vehículo (Todos -> coche 1 -> coche 2 ...)
-        onSwipe = { dir ->
-            val n = labels.size
-            val cur = ids.indexOf(recentFilterCarId).coerceAtLeast(0)
-            filterSpin.setSelection(((cur + dir) % n + n) % n)
-        }
+    }
+    // Deslizar a los lados cambia de vehículo (Todos -> coche 1 -> coche 2 ...)
+    scroll.onSwipe = { dir ->
+        val n = labels.size
+        val cur = ids.indexOf(recentFilterCarId).coerceAtLeast(0)
+        animateSwap(listContainer, dir) { filterSpin.setSelection(((cur + dir) % n + n) % n) }
     }
 
     fun populateSheetList() {
@@ -1139,7 +1139,10 @@ internal fun MainActivity.renderGarageSection() {
 
     val selCar = (0 until cars.length()).map { cars.getJSONObject(it) }.firstOrNull { it.getLong("id") == selectedGarageCarId } ?: cars.getJSONObject(0)
     val selName = "${selCar.optString("brand")} ${selCar.optString("model")}"
-    container.addView(label("📂 ${selName.uppercase()}", 14f, "#38BDF8", true).apply { setPadding(4, 20, 4, 14) })
+    val nCars = cars.length()
+    val selIdx = (0 until nCars).indexOfFirst { cars.getJSONObject(it).getLong("id") == selCar.getLong("id") }
+    val headerTitle = if (nCars > 1) "📂 ${selName.uppercase()}   ${selIdx + 1}/$nCars" else "📂 ${selName.uppercase()}"
+    container.addView(createVehicleHeader(headerTitle, nCars > 1))
     createHistorySelectionBar { renderGarageSection() }?.let { container.addView(it) }
 
     var count = 0
