@@ -514,14 +514,14 @@ class MainActivity : AppCompatActivity() {
 
         val topPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBox("#F20F172A", 36f, "#38BDF8", 2)
+            background = if (Skin.premium) roundedBox("#E6000000", 46f) else roundedBox("#F20F172A", 36f, "#38BDF8", 2)
             setPadding(24, 20, 24, 20)
         }
 
         val carRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBox("#161F30", 24f, "#26334D")
+            background = if (Skin.premium) null else roundedBox("#161F30", 24f, "#26334D")
             setPadding(20, 12, 16, 12)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 16
@@ -536,6 +536,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setPadding(22, 12, 22, 12)
         }
+        if (Skin.premium) premiumCircle(btnQuickAddCar, "＋", true)
         carRow.addView(activeCarSpinner)
         carRow.addView(btnQuickAddCar)
         topPanel.addView(carRow)
@@ -568,6 +569,7 @@ class MainActivity : AppCompatActivity() {
                 text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
                 setTextColor(pc(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
                 background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
+                if (Skin.premium) premiumCircle(this, if (mainMapHeatmapMode) "🔥" else "🌈", mainMapHeatmapMode)
                 legendBanner.text = getHeatmapLegendText(isActiveVehicleBike())
                 legendBanner.visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
                 mapView?.invalidate()
@@ -619,18 +621,24 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { openPlannerSubscreen() }
         }
         btnOpenPlannerMain = btnOpenPlanner
-        if (Skin.premium) {
-            premiumChip(btnHeatQuick, mainMapHeatmapMode)
-            premiumChip(btnCenterQuick)
-            premiumChip(btnHistoryDrawer)
-            premiumChip(btnOpenPlanner, activeGuideRoutePoints.isNotEmpty())
-        }
 
-        actionsRow.addView(btnHeatQuick)
-        actionsRow.addView(btnCenterQuick)
-        actionsRow.addView(btnHistoryDrawer)
-        actionsRow.addView(btnOpenPlanner)
-        topPanel.addView(actionsRow)
+        if (Skin.premium) {
+            // Premium: una sola barra con el selector de vehículo y cinco botones circulares de icono
+            premiumCircle(btnHeatQuick, if (mainMapHeatmapMode) "🔥" else "🌈", mainMapHeatmapMode)
+            premiumCircle(btnCenterQuick, "🎯", false)
+            premiumCircle(btnHistoryDrawer, "📂", false)
+            premiumCircle(btnOpenPlanner, "🧭", activeGuideRoutePoints.isNotEmpty())
+            carRow.addView(btnHeatQuick)
+            carRow.addView(btnCenterQuick)
+            carRow.addView(btnHistoryDrawer)
+            carRow.addView(btnOpenPlanner)
+        } else {
+            actionsRow.addView(btnHeatQuick)
+            actionsRow.addView(btnCenterQuick)
+            actionsRow.addView(btnHistoryDrawer)
+            actionsRow.addView(btnOpenPlanner)
+            topPanel.addView(actionsRow)
+        }
 
         topStack.addView(topPanel)
         topStack.addView(legendBanner)
@@ -720,7 +728,7 @@ class MainActivity : AppCompatActivity() {
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = if (Skin.premium) Gravity.CENTER else Gravity.CENTER_VERTICAL
         }
         btnPauseResume = modernButton("⏸ Pausa", "#F59E0B", "#0B0F19") {
             TrackService.toggleManualPause()
@@ -736,6 +744,18 @@ class MainActivity : AppCompatActivity() {
         }
         actionRow.addView(btnPauseResume)
         actionRow.addView(btnStartStop)
+        if (Skin.premium) {
+            btnPauseResume?.apply {
+                layoutParams = LinearLayout.LayoutParams(112, 112).apply { rightMargin = 40 }
+                setPadding(0, 0, 0, 0); minWidth = 0; minHeight = 0
+            }
+            btnStartStop?.apply {
+                layoutParams = LinearLayout.LayoutParams(176, 176)
+                setPadding(0, 0, 0, 0); minWidth = 0; minHeight = 0
+            }
+            styleActionButton(btnStartStop, "start", "▶")
+            styleActionButton(btnPauseResume, "pause", "⏸")
+        }
         bottomHud.addView(actionRow)
 
         if (landPane != null) {
@@ -784,7 +804,7 @@ class MainActivity : AppCompatActivity() {
             text = if (hasGuide) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
             setTextColor(pc(if (hasGuide) "#0B0F19" else "#38BDF8"))
             background = roundedBox(if (hasGuide) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
-            if (Skin.premium) premiumChip(this, hasGuide)
+            if (Skin.premium) premiumCircle(this, "🧭", hasGuide)
         }
 
         when (pos) {

@@ -175,6 +175,16 @@ internal fun MainActivity.styleActionButton(btn: Button?, kind: String, text: St
         }
         return
     }
+    if (btn === btnStartStop || btn === btnPauseResume) {
+        // Premium: control principal redondo (▶ / ■) y pausa circular
+        when (kind) {
+            "stop" -> premiumRoundAction(btn, "■", "#FB7185", "#E11D48", null)
+            "pause" -> premiumRoundAction(btn, "❚❚", null, null, "#3A2F55")
+            else -> premiumRoundAction(btn, "▶", "#8B5CF6", "#6D28D9", null)
+        }
+        btn.textSize = if (btn === btnStartStop) 34f else 18f
+        return
+    }
     when (kind) {
         "stop" -> { btn.background = dangerPill(); btn.setTextColor(Color.parseColor("#FB7185")) }
         "pause" -> { btn.background = ghostPill(); btn.setTextColor(Color.parseColor("#E4DEF2")) }

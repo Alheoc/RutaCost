@@ -91,6 +91,11 @@ internal fun MainActivity.showQuickFuelAdjustDialog() {
 }
 
 internal fun MainActivity.showRecentTripsBottomSheet() {
+    if (Skin.premium) {
+        // Premium: el historial vive en la pantalla de Garaje (tarjetas deslizables por vehículo)
+        showSection(1)
+        return
+    }
     val scroll = SwipeScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 24) }
 
@@ -1029,6 +1034,10 @@ internal fun MainActivity.showEditCarDialog(carIndex: Int, carObj: JSONObject) {
 }
 
 internal fun MainActivity.renderGarageSection() {
+    if (Skin.premium) {
+        renderGaragePremium()
+        return
+    }
     val container = viewGarageContainer ?: return
     container.removeAllViews()
 
