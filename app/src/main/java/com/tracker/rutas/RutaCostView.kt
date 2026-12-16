@@ -128,19 +128,7 @@ internal fun MainActivity.createOneTimeTipCard(prefKey: String, titleEs: String,
     return card
 }
 
-internal fun MainActivity.pc(hex: String): Int {
-    if (!gtaTheme) return Color.parseColor(hex)
-    return when (hex.uppercase()) {
-        "#070A12", "#0B0F19" -> Color.parseColor("#0D091A")
-        "#0F172A" -> Color.parseColor("#16102B")
-        "#161F30", "#1E293B" -> Color.parseColor("#23153E")
-        "#26334D", "#334155" -> Color.parseColor("#FF2E93")
-        "#38BDF8" -> Color.parseColor("#00E5FF")
-        "#10B981" -> Color.parseColor("#FF2E93")
-        "#FBBF24", "#F59E0B" -> Color.parseColor("#FFB800")
-        else -> Color.parseColor(hex)
-    }
-}
+internal fun pc(hex: String): Int = Color.parseColor(hex)
 
 internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
     val fill = pc(fillHex)
@@ -606,7 +594,7 @@ internal fun MainActivity.createRouteAndMarkersOverlay(
                         val s = if (i + 1 < spds.size) spds[i + 1] else spds.last()
                         speedToColor(s, bike)
                     } else {
-                        if (gtaTheme) Color.parseColor("#FF2E93") else pc("#38BDF8")
+                        pc("#38BDF8")
                     }
                     canvas.drawLine(p1.x.toFloat(), p1.y.toFloat(), p2.x.toFloat(), p2.y.toFloat(), linePaint)
                 }
@@ -936,7 +924,7 @@ internal fun MainActivity.confirmDeleteSelectedTrips(onChanged: () -> Unit) {
                 val o = arr.getJSONObject(i)
                 if (!historySelectedKeys.contains(tripSelKey(i, o))) kept.put(o)
             }
-            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", kept.toString()).apply()
+            saveTripsArray(kept)
             historySelectMode = false
             historySelectedKeys.clear()
             onChanged()

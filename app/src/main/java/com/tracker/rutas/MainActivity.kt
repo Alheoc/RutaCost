@@ -65,7 +65,6 @@ class MainActivity : AppCompatActivity() {
 
     internal var isEn = false
     internal var isDarkMap = true
-    internal var gtaTheme = false
     internal var currentSection = 0
     internal fun tr(es: String, en: String): String = if (isEn) en else es
 
@@ -130,6 +129,8 @@ class MainActivity : AppCompatActivity() {
     internal var historySelectMode = false
     internal val historySelectedKeys = mutableSetOf<String>()
     internal var favoritesCache: List<Pair<String, GeoPoint>>? = null
+    internal var tripsCache: JSONArray? = null
+    internal val bitmapCache = HashMap<String, Bitmap>()
     internal var plannerOriginPt: GeoPoint? = null
     internal var plannerDestPt: GeoPoint? = null
     internal val plannerCheckpoints = mutableListOf<GeoPoint>()
@@ -267,7 +268,6 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
-        gtaTheme = prefs.getBoolean("gta_vi_theme", false)
         plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
 
         applyPerformanceMode()
@@ -759,12 +759,11 @@ class MainActivity : AppCompatActivity() {
         (viewProfileContainer?.parent as? View)?.visibility = if (pos == 4) View.VISIBLE else View.GONE
         (viewSettingsContainer?.parent as? View)?.visibility = if (pos == 5) View.VISIBLE else View.GONE
 
-        val accentHex = if (gtaTheme) "#FF2E93" else "#38BDF8"
         bottomDockButtons.forEachIndexed { idx, box ->
             val active = (idx == pos)
             val labelTv = box.getChildAt(1) as? TextView
-            labelTv?.setTextColor(pc(if (active) accentHex else "#94A3B8"))
-            box.background = if (active) roundedBox(if (gtaTheme) "#231238" else "#161F30", 24f, accentHex, 3) else null
+            labelTv?.setTextColor(pc(if (active) "#38BDF8" else "#94A3B8"))
+            box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
         }
 
         btnOpenPlannerMain?.apply {

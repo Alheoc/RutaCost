@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import org.osmdroid.util.GeoPoint
 import kotlin.math.abs
@@ -55,6 +56,10 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     private var recorded1000mThisLaunch = false
     private var fusedSpeedKmh = 0.0
     private var lastFusionTickMs = 0L
+
+    // Buffer ligero de fixes GPS puros (reloj monotónico del chip) para doble verificación A->B
+    private data class GpsFixSample(val timeMs: Long, val speedKmh: Double, val distKm: Double, val lat: Double, val lon: Double)
+    private val gpsPullWindow = ArrayDeque<GpsFixSample>()
 
     // Buffer de suavizado de altitud GPS (5 muestras)
     private val altitudeWindow = ArrayDeque<Double>()
@@ -156,7 +161,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         if (!isTracking) {
             reset()
             isTracking = true
-            lastLocationUpdateMs = System.currentTimeMillis()
+            lastLocationUpdateMs = SystemClock.elapsedRealtime()
             prevKinLocation = null
             prevSpeedSampleMs = 0L
             start0to100Ms = -1L
@@ -170,6 +175,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             recorded1000mThisLaunch = false
             altitudeWindow.clear()
             accelWindow.clear()
+            gpsPullWindow.clear()
 
             val notification = buildNotification("Iniciando GPS...", "0.00 km | Punta: 0 km/h")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -180,8 +186,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
 
             locationManager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                500L,
-                1f,
+                0L,
+                0f,
                 this,
                 Looper.getMainLooper()
             )
@@ -204,7 +210,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null || !isTracking || isPaused) return
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
 
         if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
             val wx = event.values[0]
@@ -241,12 +247,17 @@ class TrackService : Service(), LocationListener, SensorEventListener {
                 filteredSensorG = 0.0
             }
 
-            // Integración ligera de velocidad entre fixes GPS (ayuda en aceleraciones fuertes sin crear hilos extra)
+            // Integración ligera de velocidad entre fixes GPS (descontando G lateral en curvas/rotondas)
             if (lastFusionTickMs > 0L && now > lastFusionTickMs && (now - lastFusionTickMs) <= 250L && (now - lastLocationUpdateMs) <= 1200L) {
                 val dtS = (now - lastFusionTickMs) / 1000.0
-                if (filteredSensorG > 0.08 && abs(gpsLonG) > 0.05) {
+                // Solo integramos aceleración longitudinal si el coche va recto (gpsLatG < 0.20G)
+                // y descontamos la componente lateral del módulo total del acelerómetro
+                val pureLonSensorG = sqrt((filteredSensorG * filteredSensorG - gpsLatG * gpsLatG).coerceAtLeast(0.0))
+                if (gpsLatG < 0.20 && pureLonSensorG > 0.08 && abs(gpsLonG) > 0.05) {
                     val signLon = if (gpsLonG >= 0.0) 1.0 else -1.0
-                    val accelMs2 = signLon * filteredSensorG * 9.80665
+                    // Acotar la aceleración integrada para evitar picos irreales por baches
+                    val cappedLonG = pureLonSensorG.coerceAtMost(abs(gpsLonG) + 0.25)
+                    val accelMs2 = signLon * cappedLonG * 9.80665
                     val nextSpd = (fusedSpeedKmh + accelMs2 * dtS * 3.6).coerceIn(0.0, 380.0)
                     fusedSpeedKmh = nextSpd
                     if (nextSpd > currentSpeedKmh && (now - lastLocationUpdateMs) in 80..900) {
@@ -266,7 +277,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun processSecondTick() {
-        if (System.currentTimeMillis() - lastLocationUpdateMs > 4000L) {
+        if (SystemClock.elapsedRealtime() - lastLocationUpdateMs > 4000L) {
             currentSpeedKmh = 0.0
             gpsLatG = 0.0
             gpsLonG = 0.0
@@ -308,8 +319,9 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     override fun onLocationChanged(loc: Location) {
         val pt = GeoPoint(loc.latitude, loc.longitude)
         currentGeoPoint = pt
-        val nowMs = System.currentTimeMillis()
-        lastLocationUpdateMs = nowMs
+        // Reloj nativo del chip GPS (elimina jitter de entrega de Android)
+        val nowMs = if (loc.elapsedRealtimeNanos > 0L) (loc.elapsedRealtimeNanos / 1_000_000L) else SystemClock.elapsedRealtime()
+        lastLocationUpdateMs = SystemClock.elapsedRealtime()
 
         if (loc.accuracy > 35f) {
             onUpdate?.invoke()
@@ -359,6 +371,12 @@ class TrackService : Service(), LocationListener, SensorEventListener {
                 if (maxSpeedPoint == null) maxSpeedPoint = pt
                 lastLocation = loc
             }
+
+            // Guardar fix GPS puro para doble verificación A->B (ventana móvil de 35 s)
+            gpsPullWindow.addLast(GpsFixSample(nowMs, cleanGpsSpd, distanceKm, loc.latitude, loc.longitude))
+            while (gpsPullWindow.isNotEmpty() && nowMs - gpsPullWindow.first().timeMs > 35_000L) {
+                gpsPullWindow.removeFirst()
+            }
         } else {
             lastLocation = loc
         }
@@ -407,17 +425,19 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             val cross100Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
 
             if (start0to100Ms > 0L) {
-                val sec0to100 = (cross100Ms - start0to100Ms) / 1000.0
-                if (sec0to100 in 2.2..28.0) {
-                    if (best0to100Sec == 0.0 || sec0to100 < best0to100Sec) best0to100Sec = sec0to100
+                val rawSec = (cross100Ms - start0to100Ms) / 1000.0
+                val verified = verifySpeedPullAB(start0to100Ms, cross100Ms, rawSec, 3.5, 100.0)
+                if (verified != null && verified in 2.2..28.0) {
+                    if (best0to100Sec == 0.0 || verified < best0to100Sec) best0to100Sec = verified
                 }
                 start0to100Ms = -1L
             }
 
             if (start60to100Ms > 0L) {
-                val sec60to100 = (cross100Ms - start60to100Ms) / 1000.0
-                if (sec60to100 in 1.0..20.0) {
-                    if (best60to100Sec == 0.0 || sec60to100 < best60to100Sec) best60to100Sec = sec60to100
+                val rawSec = (cross100Ms - start60to100Ms) / 1000.0
+                val verified = verifySpeedPullAB(start60to100Ms, cross100Ms, rawSec, 60.0, 100.0)
+                if (verified != null && verified in 1.0..20.0) {
+                    if (best60to100Sec == 0.0 || verified < best60to100Sec) best60to100Sec = verified
                 }
                 start60to100Ms = -1L
             }
@@ -429,9 +449,10 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             val cross120Ms = prevSpeedSampleMs + (ratio * dtMs).toLong()
 
             if (start80to120Ms > 0L) {
-                val sec80to120 = (cross120Ms - start80to120Ms) / 1000.0
-                if (sec80to120 in 1.2..25.0) {
-                    if (best80to120Sec == 0.0 || sec80to120 < best80to120Sec) best80to120Sec = sec80to120
+                val rawSec = (cross120Ms - start80to120Ms) / 1000.0
+                val verified = verifySpeedPullAB(start80to120Ms, cross120Ms, rawSec, 80.0, 120.0)
+                if (verified != null && verified in 1.2..25.0) {
+                    if (best80to120Sec == 0.0 || verified < best80to120Sec) best80to120Sec = verified
                 }
                 start80to120Ms = -1L
             }
@@ -439,6 +460,66 @@ class TrackService : Service(), LocationListener, SensorEventListener {
 
         prevSpeedSampleKmh = spdKmh
         prevSpeedSampleMs = nowMs
+    }
+
+    /**
+     * Doble verificación A->B post-lanzada:
+     * Contrasta el tiempo en tiempo real contra los fixes GPS puros (reloj del chip)
+     * y la distancia real recorrida entre el punto A (salida) y el punto B (meta).
+     */
+    private fun verifySpeedPullAB(
+        startMs: Long,
+        endMs: Long,
+        rawSec: Double,
+        vStartKmh: Double,
+        vEndKmh: Double
+    ): Double? {
+        if (rawSec <= 0.5) return null
+        val samples = gpsPullWindow.toList()
+        if (samples.size < 3) return rawSec
+
+        // 1. Recalcular tiempo puro GPS por interpolación entre fixes
+        var gpsStartMs = -1L
+        var gpsEndMs = -1L
+        var distAtStartKm = -1.0
+        var distAtEndKm = -1.0
+
+        for (i in 1 until samples.size) {
+            val a = samples[i - 1]
+            val b = samples[i]
+            if (b.timeMs < startMs - 1500L) continue
+            val dt = (b.timeMs - a.timeMs).coerceAtLeast(1L)
+
+            if (a.speedKmh < vStartKmh && b.speedKmh >= vStartKmh) {
+                val r = ((vStartKmh - a.speedKmh) / (b.speedKmh - a.speedKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+                gpsStartMs = a.timeMs + (r * dt).toLong()
+                distAtStartKm = a.distKm + r * (b.distKm - a.distKm)
+            }
+            if (gpsStartMs > 0L && a.speedKmh < vEndKmh && b.speedKmh >= vEndKmh) {
+                val r = ((vEndKmh - a.speedKmh) / (b.speedKmh - a.speedKmh).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+                gpsEndMs = a.timeMs + (r * dt).toLong()
+                distAtEndKm = a.distKm + r * (b.distKm - a.distKm)
+                break
+            }
+        }
+
+        if (gpsStartMs > 0L && gpsEndMs > gpsStartMs) {
+            val gpsSec = (gpsEndMs - gpsStartMs) / 1000.0
+            // 2. Comprobar coherencia física con la distancia real A->B
+            val distABKm = (distAtEndKm - distAtStartKm).coerceAtLeast(0.0)
+            if (distABKm > 0.01 && gpsSec > 0.5) {
+                val avgSpdAB = distABKm / (gpsSec / 3600.0)
+                val minPlausible = if (vStartKmh < 10.0) 32.0 else vStartKmh * 0.85
+                val maxPlausible = vEndKmh * 1.12
+                if (avgSpdAB !in minPlausible..maxPlausible) {
+                    // Descartar falso positivo (salto de satélite en túnel/puente o pico irreal)
+                    return null
+                }
+            }
+            // 3. Si el tiempo en vivo con acelerómetro se desvió > 0.35s del GPS puro, priorizar GPS puro
+            return if (abs(rawSec - gpsSec) > 0.35) gpsSec else (rawSec * 0.4 + gpsSec * 0.6)
+        }
+        return rawSec
     }
 
     private fun updateDistanceBenchmarks(spdKmh: Double, curDistKm: Double, nowMs: Long) {

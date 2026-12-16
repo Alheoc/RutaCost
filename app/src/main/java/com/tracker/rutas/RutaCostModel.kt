@@ -76,7 +76,17 @@ internal fun MainActivity.getCarsArray(): JSONArray = JSONArray(getSharedPrefere
 internal fun MainActivity.saveCarsArray(arr: JSONArray) = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("cars_json", arr.toString()).apply()
 internal fun MainActivity.getActiveCarId(): Long = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getLong("active_car_id", -1L)
 internal fun MainActivity.setActiveCarId(id: Long) = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putLong("active_car_id", id).apply()
-internal fun MainActivity.getTripsArray(): JSONArray = JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("history_json", "[]"))
+internal fun MainActivity.getTripsArray(): JSONArray {
+    tripsCache?.let { return it }
+    val parsed = JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("history_json", "[]"))
+    tripsCache = parsed
+    return parsed
+}
+
+internal fun MainActivity.saveTripsArray(arr: JSONArray) {
+    tripsCache = arr
+    getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", arr.toString()).apply()
+}
 internal fun MainActivity.getStagesArray(): JSONArray = JSONArray(getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).getString("stages_json", "[]"))
 internal fun MainActivity.saveStagesArray(arr: JSONArray) = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("stages_json", arr.toString()).apply()
 
@@ -105,9 +115,13 @@ internal fun MainActivity.centerCropBitmap(src: Bitmap, targetW: Int, targetH: I
 
 internal fun MainActivity.decodeBase64Bitmap(b64: String): Bitmap? {
     if (b64.isEmpty()) return null
+    val key = "${b64.length}_${b64.hashCode()}"
+    bitmapCache[key]?.let { return it }
     return try {
         val bytes = Base64.decode(b64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (bmp != null) bitmapCache[key] = bmp
+        bmp
     } catch (_: Exception) { null }
 }
 
@@ -399,6 +413,7 @@ internal fun MainActivity.restoreFromBackupJsonString(jsonStr: String): Boolean 
             .putLong("active_car_id", activeId)
             .apply()
         favoritesCache = null
+        tripsCache = null
         refreshActiveCarSpinner()
         refreshRecentFilterSpinner()
         Toast.makeText(this, tr("✅ Datos restaurados", "✅ Data restored"), Toast.LENGTH_LONG).show()
@@ -462,7 +477,7 @@ internal fun MainActivity.saveCurrentTripAndCheckAchievements(
 
     val newHistory = JSONArray().apply { put(tripJson) }
     for (i in 0 until oldHistory.length()) newHistory.put(oldHistory.getJSONObject(i))
-    getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", newHistory.toString()).apply()
+    saveTripsArray(newHistory)
 
     val after = getUnlockedTrophyTitlesForCar(activeId, newHistory)
     return (after - before).toList()

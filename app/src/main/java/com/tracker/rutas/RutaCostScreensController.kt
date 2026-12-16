@@ -1082,7 +1082,7 @@ internal fun MainActivity.showEditCarDialog(carIndex: Int, carObj: JSONObject) {
                     tr.put("isBike", selectedType == "bike")
                 }
             }
-            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", trips.toString()).apply()
+            saveTripsArray(trips)
             refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderGarageSection(); updateLiveUI()
         }
         .setNeutralButton(tr("Borrar", "Delete")) { _, _ ->
@@ -1824,26 +1824,6 @@ internal fun MainActivity.renderSettingsSection() {
     }
     prefsCard.addView(perfSpinner)
 
-    val btnGtaVi = modernButton(
-        if (gtaTheme) tr("🌴 Estética GTA VI (Vice Neon): ACTIVA", "🌴 GTA VI Aesthetic (Vice Neon): ON")
-        else tr("🌴 Activar Edición GTA VI", "🌴 Enable GTA VI Edition"),
-        if (gtaTheme) "#FF2E93" else "#23153E",
-        if (gtaTheme) "#FFFFFF" else "#FF2E93"
-    ) {
-        gtaTheme = !gtaTheme
-        prefs.edit().putBoolean("gta_vi_theme", gtaTheme).apply()
-        Toast.makeText(
-            this,
-            if (gtaTheme) tr("🌴 ¡Bienvenido a Vice! Estética GTA VI activada", "🌴 Welcome to Vice! GTA VI theme active")
-            else tr("Estética estándar restaurada", "Standard theme restored"),
-            Toast.LENGTH_SHORT
-        ).show()
-        rebuildEntireUI(5)
-    }.apply {
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
-    }
-    prefsCard.addView(btnGtaVi)
-
     val btnDarkMap = modernButton(
         if (isDarkMap) tr("🌙 Mapa en Modo Oscuro: ACTIVADO", "🌙 Dark Mode Map: ON")
         else tr("☀️ Mapa en Modo Claro: ACTIVADO", "☀️ Light Mode Map: ON"),
@@ -2083,7 +2063,7 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
                     val arr = getTripsArray()
                     val updated = JSONArray()
                     for (i in 0 until arr.length()) if (i != index) updated.put(arr.getJSONObject(i))
-                    prefs.edit().putString("history_json", updated.toString()).apply()
+                    saveTripsArray(updated)
                     onChanged()
                 }
                 .setNegativeButton(tr("Cancelar", "Cancel"), null)
@@ -2112,7 +2092,7 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
             }
             val arr = getTripsArray()
             arr.put(index, tripJson)
-            prefs.edit().putString("history_json", arr.toString()).apply()
+            saveTripsArray(arr)
             onChanged()
         }
         .show()
