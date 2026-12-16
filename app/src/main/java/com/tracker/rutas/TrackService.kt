@@ -47,6 +47,12 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     private var start0to100Ms = -1L
     private var start60to100Ms = -1L
     private var start80to120Ms = -1L
+    private var startLaunchMs = -1L
+    private var startLaunchDistKm = -1.0
+    private var prevDistSampleKm = 0.0
+    private var prevDistSampleMs = 0L
+    private var recorded400mThisLaunch = false
+    private var recorded1000mThisLaunch = false
 
     // Buffer de suavizado de altitud GPS (5 muestras)
     private val altitudeWindow = ArrayDeque<Double>()
@@ -89,6 +95,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         var best0to100Sec = 0.0
         var best60to100Sec = 0.0
         var best80to120Sec = 0.0
+        var best0to400mSec = 0.0
+        var best0to1000mSec = 0.0
 
         var onUpdate: (() -> Unit)? = null
 
@@ -114,6 +122,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             best0to100Sec = 0.0
             best60to100Sec = 0.0
             best80to120Sec = 0.0
+            best0to400mSec = 0.0
+            best0to1000mSec = 0.0
         }
 
         fun toggleManualPause() {
@@ -150,6 +160,12 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             start0to100Ms = -1L
             start60to100Ms = -1L
             start80to120Ms = -1L
+            startLaunchMs = -1L
+            startLaunchDistKm = -1.0
+            prevDistSampleKm = 0.0
+            prevDistSampleMs = 0L
+            recorded400mThisLaunch = false
+            recorded1000mThisLaunch = false
             altitudeWindow.clear()
             accelWindow.clear()
 
@@ -304,6 +320,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
                 val distMeters = prev.distanceTo(loc)
                 if (distMeters >= 2.0f) {
                     distanceKm += (distMeters / 1000.0)
+                    updateDistanceBenchmarks(currentSpeedKmh, distanceKm, nowMs)
                     routePoints.add(pt)
                     routeSpeeds.add(currentSpeedKmh)
                     routeAltitudes.add(currentAltitudeM)
@@ -397,6 +414,45 @@ class TrackService : Service(), LocationListener, SensorEventListener {
 
         prevSpeedSampleKmh = spdKmh
         prevSpeedSampleMs = nowMs
+    }
+
+    private fun updateDistanceBenchmarks(spdKmh: Double, curDistKm: Double, nowMs: Long) {
+        if (spdKmh < 3.5) {
+            startLaunchMs = nowMs
+            startLaunchDistKm = curDistKm
+            recorded400mThisLaunch = false
+            recorded1000mThisLaunch = false
+            prevDistSampleKm = curDistKm
+            prevDistSampleMs = nowMs
+            return
+        }
+        if (startLaunchMs > 0L && startLaunchDistKm >= 0.0 && prevDistSampleMs > 0L) {
+            val prevDeltaM = (prevDistSampleKm - startLaunchDistKm) * 1000.0
+            val curDeltaM = (curDistKm - startLaunchDistKm) * 1000.0
+            val dtMs = (nowMs - prevDistSampleMs).coerceAtLeast(1L)
+
+            if (!recorded400mThisLaunch && prevDeltaM < 400.0 && curDeltaM >= 400.0) {
+                val ratio = ((400.0 - prevDeltaM) / (curDeltaM - prevDeltaM).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+                val crossMs = prevDistSampleMs + (ratio * dtMs).toLong()
+                val sec400 = (crossMs - startLaunchMs) / 1000.0
+                if (sec400 in 6.0..60.0) {
+                    if (best0to400mSec == 0.0 || sec400 < best0to400mSec) best0to400mSec = sec400
+                }
+                recorded400mThisLaunch = true
+            }
+
+            if (!recorded1000mThisLaunch && prevDeltaM < 1000.0 && curDeltaM >= 1000.0) {
+                val ratio = ((1000.0 - prevDeltaM) / (curDeltaM - prevDeltaM).coerceAtLeast(0.1)).coerceIn(0.0, 1.0)
+                val crossMs = prevDistSampleMs + (ratio * dtMs).toLong()
+                val sec1000 = (crossMs - startLaunchMs) / 1000.0
+                if (sec1000 in 12.0..120.0) {
+                    if (best0to1000mSec == 0.0 || sec1000 < best0to1000mSec) best0to1000mSec = sec1000
+                }
+                recorded1000mThisLaunch = true
+            }
+        }
+        prevDistSampleKm = curDistKm
+        prevDistSampleMs = nowMs
     }
 
     private fun updateCrossValidatedGForces(loc: Location, speedMs: Double, nowMs: Long) {

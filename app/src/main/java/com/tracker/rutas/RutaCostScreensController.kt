@@ -90,12 +90,85 @@ internal fun MainActivity.showQuickFuelAdjustDialog() {
         .show()
 }
 
-internal fun MainActivity.showRecentTripsBottomSheet() {
-    if (Skin.premium) {
-        // Premium: el historial vive en la pantalla de Garaje (tarjetas deslizables por vehículo)
-        showSection(1)
-        return
+
+internal fun MainActivity.showFinishTripReviewDialog(carId: Long, distKm: Double, durationSec: Long, avgSpdKmh: Double) {
+    val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+    val recCons = getAverageConsumptionForCar(carId)
+    val rememberedPriceStr = prefs.getString("last_price", etFuelPrice?.text?.toString() ?: "1.55") ?: "1.55"
+    val rememberedPrice = parseDoubleSafe(rememberedPriceStr).takeIf { it > 0.1 } ?: 1.55
+
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(48, 28, 48, 12)
     }
+
+    val mins = durationSec / 60
+    val remSec = durationSec % 60
+    box.addView(TextView(this).apply {
+        text = "🚗 ${getActiveCarName()}\n📏 ${String.format(Locale.US, "%.2f", distKm)} km  •  ⏱️ ${String.format("%02d:%02d", mins, remSec)}  •  ⚡ ${String.format(Locale.US, "%.1f", avgSpdKmh)} km/h"
+        textSize = 13f
+        setPadding(0, 0, 0, 16)
+    })
+
+    val inCons = EditText(this).apply {
+        setText(String.format(Locale.US, "%.2f", recCons))
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    }
+    val inPrice = EditText(this).apply {
+        setText(String.format(Locale.US, "%.3f", rememberedPrice))
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+    }
+
+    box.addView(TextView(this).apply {
+        text = tr("Consumo medio recomendado (L/100km):", "Recommended avg consumption (L/100km):")
+    })
+    box.addView(inCons)
+    box.addView(TextView(this).apply {
+        text = tr("Precio gasolina recordado (€/L):", "Remembered fuel price (€/L):")
+        setPadding(0, 14, 0, 0)
+    })
+    box.addView(inPrice)
+
+    AlertDialog.Builder(this)
+        .setTitle(tr("🏁 Finalizar y Guardar Ruta", "🏁 Finish & Save Route"))
+        .setView(box)
+        .setCancelable(false)
+        .setPositiveButton(tr("💾 Guardar Ruta", "💾 Save Route")) { _, _ ->
+            val finalCons = parseDoubleSafe(inCons.text.toString()).takeIf { it > 0.1 } ?: recCons
+            val finalPrice = parseDoubleSafe(inPrice.text.toString()).takeIf { it > 0.1 } ?: rememberedPrice
+            val priceStr = String.format(Locale.US, "%.3f", finalPrice)
+            val consStr = String.format(Locale.US, "%.2f", finalCons)
+
+            prefs.edit()
+                .putString("last_price", priceStr)
+                .putString("last_cons", consStr)
+                .apply()
+            etFuelPrice?.setText(priceStr)
+            etConsumption?.setText(consStr)
+
+            val unlocked = saveCurrentTripAndCheckAchievements(finalCons, finalPrice)
+            stopService(Intent(this, TrackService::class.java))
+            updateButtonState(false)
+            renderRecentHistory()
+            updateLiveUI()
+            if (unlocked.isNotEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle(tr("🏆 ¡LOGRO DESBLOQUEADO!", "🏆 TROPHY UNLOCKED!"))
+                    .setMessage(unlocked.joinToString("\n") { "• 🏆 $it" })
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+        .setNeutralButton(tr("Seguir grabando", "Keep recording"), null)
+        .setNegativeButton(tr("Descartar", "Discard")) { _, _ ->
+            stopService(Intent(this, TrackService::class.java))
+            updateButtonState(false)
+            Toast.makeText(this, tr("Ruta descartada", "Route discarded"), Toast.LENGTH_SHORT).show()
+        }
+        .show()
+}
+
+internal fun MainActivity.showRecentTripsBottomSheet() {
     val scroll = SwipeScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 24, 28, 24) }
 
@@ -1034,10 +1107,6 @@ internal fun MainActivity.showEditCarDialog(carIndex: Int, carObj: JSONObject) {
 }
 
 internal fun MainActivity.renderGarageSection() {
-    if (Skin.premium) {
-        renderGaragePremium()
-        return
-    }
     val container = viewGarageContainer ?: return
     container.removeAllViews()
 
@@ -1169,11 +1238,186 @@ internal fun MainActivity.renderGarageSection() {
 // ==================== LOGROS Y TOP 5 ====================
 
 
+internal fun MainActivity.buildCarPerformanceRecordsView(carId: Long): View {
+    val rec = getCarPerformanceRecords(carId)
+    val isBike = isCarBike(carId)
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    // Tarjeta destacada: Récord de velocidad punta + km / consumo medio
+    val topCard = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 26f, "#F43F5E", 2)
+        setPadding(24, 20, 24, 20)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+    }
+    topCard.addView(label(tr("🏁 RÉCORD DE VELOCIDAD PUNTA", "🏁 TOP SPEED RECORD"), 11f, "#94A3B8", true))
+    val spdTxt = if (rec.maxSpeedKmh > 0.0) "${String.format(Locale.US, "%.0f", rec.maxSpeedKmh)} km/h" else "— km/h"
+    topCard.addView(label(spdTxt, 34f, "#F43F5E", true).apply { setPadding(0, 4, 0, 6) })
+    val subSummary = if (isBike) {
+        "${rec.tripsCount} ${tr("rutas", "trips")}   •   ${String.format(Locale.US, "%.1f", rec.totalKm)} km"
+    } else {
+        "${rec.tripsCount} ${tr("rutas", "trips")}   •   ${String.format(Locale.US, "%.1f", rec.totalKm)} km   •   ⛽ ${tr("Media", "Avg")}: ${String.format(Locale.US, "%.2f", rec.avgConsumption)} L/100"
+    }
+    topCard.addView(label(subSummary, 12f, "#CBD5E1"))
+    box.addView(topCard)
+
+    // Tarjeta de mediciones de Performance (0-100, 60-100, 80-120, 0-400m, 0-1km)
+    val perfCard = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox("#161F30", 26f, "#38BDF8", 2)
+        setPadding(20, 18, 20, 18)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+    }
+    perfCard.addView(label(tr("⚡ RÉCORDS DE PERFORMANCE", "⚡ PERFORMANCE RECORDS"), 12f, "#38BDF8", true).apply { setPadding(4, 0, 0, 12) })
+
+    fun makePerfCell(parent: LinearLayout, title: String, secVal: Double, colorHex: String) {
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBox("#0F172A", 20f, "#26334D")
+            setPadding(12, 16, 12, 16)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 0, 6, 0) }
+        }
+        cell.addView(label(title, 11f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+        val vStr = if (secVal > 0.0) "${String.format(Locale.US, "%.2f", secVal)} s" else "— s"
+        cell.addView(label(vStr, 18f, if (secVal > 0.0) colorHex else "#64748B", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 6, 0, 0)
+        })
+        parent.addView(cell)
+    }
+
+    val rowSpd = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+    }
+    makePerfCell(rowSpd, "0 - 100 km/h", rec.best0to100Sec, "#10B981")
+    makePerfCell(rowSpd, "60 - 100 km/h", rec.best60to100Sec, "#38BDF8")
+    makePerfCell(rowSpd, "80 - 120 km/h", rec.best80to120Sec, "#F43F5E")
+    perfCard.addView(rowSpd)
+
+    val rowDist = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+    }
+    makePerfCell(rowDist, "0 - 400 m", rec.best0to400mSec, "#FBBF24")
+    makePerfCell(rowDist, "0 - 1 km", rec.best0to1000mSec, "#A855F7")
+    perfCard.addView(rowDist)
+
+    val peakG = maxOf(rec.maxLatG, rec.maxBrakeG, rec.maxAccelG)
+    val gTxt = if (peakG > 0.02) {
+        "🌀 ${tr("Pico G", "Peak G")}: ${String.format(Locale.US, "%.2f", peakG)}G   •   ↔️ ${String.format(Locale.US, "%.2f", rec.maxLatG)}G   •   🛑 ${String.format(Locale.US, "%.2f", rec.maxBrakeG)}G   •   🚀 ${String.format(Locale.US, "%.2f", rec.maxAccelG)}G"
+    } else {
+        tr("🌀 Fuerzas G máximas: Sin registros aún", "🌀 Max G-Forces: No records yet")
+    }
+    val gBanner = label(gTxt, 12f, "#FBBF24", true).apply {
+        gravity = Gravity.CENTER
+        background = roundedBox("#0F172A", 18f, "#1E293B")
+        setPadding(14, 12, 14, 12)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    perfCard.addView(gBanner)
+    box.addView(perfCard)
+
+    return box
+}
+
+internal fun MainActivity.showCarPerformanceRecordsDialog(carId: Long, carTitle: String) {
+    val scroll = ScrollView(this).apply { setBackgroundColor(pc("#0B0F19")) }
+    val wrap = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(24, 24, 24, 16)
+    }
+    wrap.addView(buildCarPerformanceRecordsView(carId))
+    scroll.addView(wrap)
+
+    AlertDialog.Builder(this)
+        .setTitle("⚡ $carTitle")
+        .setView(scroll)
+        .setPositiveButton(tr("Cerrar", "Close"), null)
+        .show()
+}
+
 internal fun MainActivity.renderAchievementsSection() {
     val container = viewAchievementsContainer ?: return
     container.removeAllViews()
     val cars = getCarsArray()
     val allTrips = getTripsArray()
+
+    // Selector de subpestañas: Trofeos & Top 5 | Performance por coche
+    val tabRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        background = roundedBox("#161F30", 24f, "#26334D")
+        setPadding(6, 6, 6, 6)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+    }
+    val tabLabels = listOf(
+        tr("🏆 Trofeos y Top 5", "🏆 Trophies & Top 5"),
+        tr("⚡ Performance", "⚡ Performance")
+    )
+    tabLabels.forEachIndexed { idx, lbl ->
+        val active = (selectedAchievementTab == idx)
+        val btnTab = TextView(this).apply {
+            text = lbl
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(pc(if (active) "#0B0F19" else "#94A3B8"))
+            background = if (active) roundedBox("#38BDF8", 20f) else null
+            setPadding(12, 18, 12, 18)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (selectedAchievementTab != idx) {
+                    selectedAchievementTab = idx
+                    renderAchievementsSection()
+                }
+            }
+        }
+        tabRow.addView(btnTab)
+    }
+    container.addView(tabRow)
+
+    if (selectedAchievementTab == 1) {
+        if (cars.length() == 0) {
+            container.addView(label(tr("Añade un vehículo en Garaje para ver sus récords de performance.", "Add a vehicle in Garage to see performance records."), 13f, "#94A3B8"))
+            return
+        }
+        val carNames = mutableListOf<String>()
+        val carIds = mutableListOf<Long>()
+        for (i in 0 until cars.length()) {
+            val c = cars.getJSONObject(i)
+            carIds.add(c.getLong("id"))
+            val ic = if (c.optString("type", "car") == "bike") "🚵" else "🚗"
+            carNames.add("$ic ${c.optString("brand")} ${c.optString("model")}")
+        }
+        if (selectedAchievementCarId == -1L || !carIds.contains(selectedAchievementCarId)) {
+            selectedAchievementCarId = getActiveCarId().takeIf { carIds.contains(it) } ?: carIds[0]
+        }
+
+        container.addView(label(tr("SELECCIONA VEHÍCULO:", "SELECT VEHICLE:"), 11f, "#94A3B8", true).apply { setPadding(4, 0, 0, 8) })
+        val perfSpinner = Spinner(this).apply {
+            adapter = createModernSpinnerAdapter(carNames)
+            setSelection(carIds.indexOf(selectedAchievementCarId).coerceAtLeast(0))
+            background = roundedBox("#161F30", 24f, "#38BDF8")
+            setPadding(20, 14, 20, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 18 }
+        }
+        val perfHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        perfSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                selectedAchievementCarId = carIds[pos]
+                perfHolder.removeAllViews()
+                perfHolder.addView(buildCarPerformanceRecordsView(selectedAchievementCarId))
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        container.addView(perfSpinner)
+        container.addView(perfHolder)
+        return
+    }
 
     container.addView(label(tr("🔥 TOP 5 VELOCIDAD PUNTA", "🔥 TOP 5 PEAK SPEED"), 16f, "#F43F5E", true).apply { setPadding(0, 0, 0, 14) })
 
@@ -1435,13 +1679,23 @@ internal fun MainActivity.renderProfileSection() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
         }
         val ic = if (isBike) "🚵" else "🚗"
-        card.addView(label("$ic ${c.optString("brand")} ${c.optString("model")}", 15f, "#F8FAFC", true))
+        val cTitle = "${c.optString("brand")} ${c.optString("model")}".trim()
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(label("$ic $cTitle", 15f, "#F8FAFC", true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headRow.addView(label(tr("⚡ Récords ›", "⚡ Records ›"), 12f, "#38BDF8", true))
+        card.addView(headRow)
         val subTxt = if (isBike) {
             "${String.format("%.1f", cKm)} km  •  📍 ${tr("Punta", "Peak")}: ${String.format("%.0f", cMax)} km/h"
         } else {
             "${String.format("%.1f", cKm)} km  •  ${String.format("%.1f", cLit)} L  •  ${String.format("%.0f", cMax)} km/h  •  ${String.format("%.2f", cCost)} €"
         }
-        card.addView(label(subTxt, 13f, "#10B981"))
+        card.addView(label(subTxt, 13f, "#10B981").apply { setPadding(0, 4, 0, 0) })
+        card.setOnClickListener { showCarPerformanceRecordsDialog(cId, cTitle) }
         container.addView(card)
     }
 }
@@ -1503,13 +1757,6 @@ internal fun MainActivity.renderSettingsSection() {
     }
     prefsCard.addView(label(tr("🌐 IDIOMA, MAPA Y AYUDAS", "🌐 LANGUAGE, MAP & TUTORIALS"), 15f, "#FBBF24", true).apply { setPadding(0, 0, 0, 12) })
 
-    prefsCard.addView(label(tr("🎨 Interfaz", "🎨 Interface"), 12f, "#94A3B8", true).apply { setPadding(4, 0, 0, 6) })
-    prefsCard.addView(createSkinPill { idx ->
-        prefs.edit().putInt("ui_skin", idx).apply()
-        Skin.premium = (idx == 1)
-        rebuildEntireUI(5)
-    })
-    prefsCard.addView(label("", 6f, "#94A3B8"))
 
     val langSpinner = Spinner(this).apply {
         adapter = createModernSpinnerAdapter(listOf("🇪🇸 Español", "🇬🇧 English"))
@@ -1719,17 +1966,65 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
     ))
     box.addView(createDynamicTelemetryCard(tripJson))
 
-    var inputCons: EditText? = null
-    var inputPrice: EditText? = null
-    if (!tripIsBike) {
-        val editRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        inputCons = createInputFieldWithLabel(editRow, tr("Consumo (L/100)", "Cons. (L/100)"), cons.toString()).second
-        inputPrice = createInputFieldWithLabel(editRow, tr("Gasolina (€/L)", "Fuel (€/L)"), price.toString()).second
-        box.addView(editRow)
+    // Selector para cambiar el vehículo con el que se hizo el trayecto
+    val allCars = getCarsArray()
+    val carIdsList = mutableListOf<Long>()
+    val carLabelsList = mutableListOf<String>()
+    val carNamesList = mutableListOf<String>()
+    val carBikeList = mutableListOf<Boolean>()
+    val currentTripCarId = tripJson.optLong("carId", -1L)
+    var chosenCarPos = 0
+
+    for (i in 0 until allCars.length()) {
+        val c = allCars.getJSONObject(i)
+        val cid = c.getLong("id")
+        val isB = c.optString("type", "car") == "bike"
+        val cname = "${c.optString("brand")} ${c.optString("model")}".trim()
+        carIdsList.add(cid)
+        carNamesList.add(cname)
+        carBikeList.add(isB)
+        carLabelsList.add("${if (isB) "🚵" else "🚗"} $cname")
+        if (cid == currentTripCarId) chosenCarPos = i
     }
+
+    val editRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        visibility = if (tripIsBike) View.GONE else View.VISIBLE
+    }
+    val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
+    val defaultPriceStr = if (price > 0.1) String.format(Locale.US, "%.3f", price) else (prefs.getString("last_price", "1.55") ?: "1.55")
+    val defaultConsStr = if (cons > 0.1) String.format(Locale.US, "%.2f", cons) else String.format(Locale.US, "%.2f", getAverageConsumptionForCar(currentTripCarId))
+    val inputCons = createInputFieldWithLabel(editRow, tr("Consumo (L/100)", "Cons. (L/100)"), defaultConsStr).second
+    val inputPrice = createInputFieldWithLabel(editRow, tr("Gasolina (€/L)", "Fuel (€/L)"), defaultPriceStr).second
+
+    if (carIdsList.isNotEmpty()) {
+        val carEditBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBox("#161F30", 20f, "#26334D")
+            setPadding(18, 12, 18, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8; bottomMargin = 10 }
+        }
+        carEditBox.addView(label(tr("🚘 VEHÍCULO DEL TRAYECTO:", "🚘 TRIP VEHICLE:"), 11f, "#94A3B8", true).apply { setPadding(0, 0, 0, 6) })
+        val spTripCar = Spinner(this).apply {
+            adapter = createModernSpinnerAdapter(carLabelsList)
+            setSelection(chosenCarPos)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    chosenCarPos = pos
+                    val nowBike = carBikeList[pos]
+                    editRow.visibility = if (nowBike) View.GONE else View.VISIBLE
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+        carEditBox.addView(spTripCar)
+        box.addView(carEditBox)
+    }
+
+    box.addView(editRow)
     scroll.addView(box)
 
-    val builder = AlertDialog.Builder(this)
+    AlertDialog.Builder(this)
         .setTitle("${tripJson.optString("carName")} — ${tripJson.optString("date")}")
         .setView(scroll)
         .setNeutralButton(tr("Borrar", "Delete")) { _, _ ->
@@ -1741,25 +2036,39 @@ internal fun MainActivity.showTripMapAndEditDialog(index: Int, tripJson: JSONObj
                     val arr = getTripsArray()
                     val updated = JSONArray()
                     for (i in 0 until arr.length()) if (i != index) updated.put(arr.getJSONObject(i))
-                    getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", updated.toString()).apply()
+                    prefs.edit().putString("history_json", updated.toString()).apply()
                     onChanged()
                 }
                 .setNegativeButton(tr("Cancelar", "Cancel"), null)
                 .show()
         }
         .setNegativeButton(tr("Cerrar", "Close"), null)
-
-    if (!tripIsBike) {
-        builder.setPositiveButton(tr("Guardar", "Save")) { _, _ ->
-            tripJson.put("consumption", parseDoubleSafe(inputCons?.text?.toString() ?: "6.8"))
-            tripJson.put("fuelPrice", parseDoubleSafe(inputPrice?.text?.toString() ?: "1.55"))
+        .setPositiveButton(tr("Guardar", "Save")) { _, _ ->
+            var finalBike = tripIsBike
+            if (carIdsList.isNotEmpty() && chosenCarPos in carIdsList.indices) {
+                tripJson.put("carId", carIdsList[chosenCarPos])
+                tripJson.put("carName", carNamesList[chosenCarPos])
+                finalBike = carBikeList[chosenCarPos]
+                tripJson.put("isBike", finalBike)
+            }
+            if (finalBike) {
+                tripJson.put("consumption", 0.0)
+                tripJson.put("fuelPrice", 0.0)
+            } else {
+                val newCons = parseDoubleSafe(inputCons.text.toString()).takeIf { it > 0.1 } ?: 6.8
+                val newPrice = parseDoubleSafe(inputPrice.text.toString()).takeIf { it > 0.1 } ?: 1.55
+                tripJson.put("consumption", newCons)
+                tripJson.put("fuelPrice", newPrice)
+                val priceStr = String.format(Locale.US, "%.3f", newPrice)
+                prefs.edit().putString("last_price", priceStr).apply()
+                etFuelPrice?.setText(priceStr)
+            }
             val arr = getTripsArray()
             arr.put(index, tripJson)
-            getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE).edit().putString("history_json", arr.toString()).apply()
+            prefs.edit().putString("history_json", arr.toString()).apply()
             onChanged()
         }
-    }
-    builder.show()
+        .show()
 }
 
 // =========================================================================================

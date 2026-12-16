@@ -161,6 +161,7 @@ class MainActivity : AppCompatActivity() {
     internal var recentFilterCarId = -1L
     internal var selectedGarageCarId = -1L
     internal var selectedAchievementCarId = -1L
+    internal var selectedAchievementTab = 0
     internal var highlightedTripId = -1L
     internal var suppressConsumptionWatcher = false
 
@@ -265,7 +266,6 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
-        Skin.premium = prefs.getInt("ui_skin", 0) == 1
         plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
 
         applyPerformanceMode()
@@ -408,15 +408,9 @@ class MainActivity : AppCompatActivity() {
             if (land) {
                 // Horizontal: carril de navegación a la izquierda
                 orientation = LinearLayout.VERTICAL
-                background = if (Skin.premium) roundedBox("#101319", 0f, "#262C38") else roundedBox("#0F172A", 0f, "#26334D", 3)
+                background = roundedBox("#0F172A", 0f, "#26334D", 3)
                 setPadding(8, 14, 8, 14)
                 layoutParams = LinearLayout.LayoutParams(176, ViewGroup.LayoutParams.MATCH_PARENT)
-            } else if (Skin.premium) {
-                // Premium vertical: barra flotante redondeada
-                orientation = LinearLayout.HORIZONTAL
-                background = roundedBox("#101319", 44f, "#262C38")
-                setPadding(12, 14, 12, 14)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(22, 6, 22, 22) }
             } else {
                 orientation = LinearLayout.HORIZONTAL
                 background = roundedBox("#0F172A", 0f, "#26334D", 3)
@@ -514,14 +508,14 @@ class MainActivity : AppCompatActivity() {
 
         val topPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (Skin.premium) roundedBox("#E6000000", 46f) else roundedBox("#F20F172A", 36f, "#38BDF8", 2)
+            background = roundedBox("#F20F172A", 36f, "#38BDF8", 2)
             setPadding(24, 20, 24, 20)
         }
 
         val carRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = if (Skin.premium) null else roundedBox("#161F30", 24f, "#26334D")
+            background = roundedBox("#161F30", 24f, "#26334D")
             setPadding(20, 12, 16, 12)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 16
@@ -536,7 +530,6 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setPadding(22, 12, 22, 12)
         }
-        if (Skin.premium) premiumCircle(btnQuickAddCar, "＋", true)
         carRow.addView(activeCarSpinner)
         carRow.addView(btnQuickAddCar)
         topPanel.addView(carRow)
@@ -569,7 +562,6 @@ class MainActivity : AppCompatActivity() {
                 text = if (mainMapHeatmapMode) tr("🔥 Calor ON", "🔥 Heat ON") else tr("🌈 Calor", "🌈 Heat")
                 setTextColor(pc(if (mainMapHeatmapMode) "#0B0F19" else "#F8FAFC"))
                 background = roundedBox(if (mainMapHeatmapMode) "#F59E0B" else "#1E293B", 24f, "#334155")
-                if (Skin.premium) premiumCircle(this, if (mainMapHeatmapMode) "🔥" else "🌈", mainMapHeatmapMode)
                 legendBanner.text = getHeatmapLegendText(isActiveVehicleBike())
                 legendBanner.visibility = if (mainMapHeatmapMode) View.VISIBLE else View.GONE
                 mapView?.invalidate()
@@ -622,23 +614,11 @@ class MainActivity : AppCompatActivity() {
         }
         btnOpenPlannerMain = btnOpenPlanner
 
-        if (Skin.premium) {
-            // Premium: una sola barra con el selector de vehículo y cinco botones circulares de icono
-            premiumCircle(btnHeatQuick, if (mainMapHeatmapMode) "🔥" else "🌈", mainMapHeatmapMode)
-            premiumCircle(btnCenterQuick, "🎯", false)
-            premiumCircle(btnHistoryDrawer, "📂", false)
-            premiumCircle(btnOpenPlanner, "🧭", activeGuideRoutePoints.isNotEmpty())
-            carRow.addView(btnHeatQuick)
-            carRow.addView(btnCenterQuick)
-            carRow.addView(btnHistoryDrawer)
-            carRow.addView(btnOpenPlanner)
-        } else {
-            actionsRow.addView(btnHeatQuick)
-            actionsRow.addView(btnCenterQuick)
-            actionsRow.addView(btnHistoryDrawer)
-            actionsRow.addView(btnOpenPlanner)
-            topPanel.addView(actionsRow)
-        }
+        actionsRow.addView(btnHeatQuick)
+        actionsRow.addView(btnCenterQuick)
+        actionsRow.addView(btnHistoryDrawer)
+        actionsRow.addView(btnOpenPlanner)
+        topPanel.addView(actionsRow)
 
         topStack.addView(topPanel)
         topStack.addView(legendBanner)
@@ -664,16 +644,14 @@ class MainActivity : AppCompatActivity() {
 
         val bottomHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (Skin.premium) roundedBox("#F2000000", 46f) else roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
+            background = roundedBox("#F20B0F19", 40f, "#38BDF8", 2)
             setPadding(28, 22, 28, 24)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(24, 0, 24, 24)
             }
         }
 
-        if (Skin.premium) {
-            buildPremiumTelemetry(bottomHud)
-        } else {
+        run {
         val telemetryGrid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -728,7 +706,7 @@ class MainActivity : AppCompatActivity() {
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = if (Skin.premium) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         btnPauseResume = modernButton("⏸ Pausa", "#F59E0B", "#0B0F19") {
             TrackService.toggleManualPause()
@@ -744,18 +722,6 @@ class MainActivity : AppCompatActivity() {
         }
         actionRow.addView(btnPauseResume)
         actionRow.addView(btnStartStop)
-        if (Skin.premium) {
-            btnPauseResume?.apply {
-                layoutParams = LinearLayout.LayoutParams(112, 112).apply { rightMargin = 40 }
-                setPadding(0, 0, 0, 0); minWidth = 0; minHeight = 0
-            }
-            btnStartStop?.apply {
-                layoutParams = LinearLayout.LayoutParams(176, 176)
-                setPadding(0, 0, 0, 0); minWidth = 0; minHeight = 0
-            }
-            styleActionButton(btnStartStop, "start", "▶")
-            styleActionButton(btnPauseResume, "pause", "⏸")
-        }
         bottomHud.addView(actionRow)
 
         if (landPane != null) {
@@ -797,14 +763,12 @@ class MainActivity : AppCompatActivity() {
             labelTv?.setTextColor(pc(if (active) "#38BDF8" else "#94A3B8"))
             box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
         }
-        if (Skin.premium) styleDockPremium(pos)
 
         btnOpenPlannerMain?.apply {
             val hasGuide = activeGuideRoutePoints.size >= 2
             text = if (hasGuide) tr("🧭 Guía ON", "🧭 Guide ON") else tr("🧭 Planificador", "🧭 Planner")
             setTextColor(pc(if (hasGuide) "#0B0F19" else "#38BDF8"))
             background = roundedBox(if (hasGuide) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
-            if (Skin.premium) premiumCircle(this, "🧭", hasGuide)
         }
 
         when (pos) {
@@ -829,7 +793,7 @@ class MainActivity : AppCompatActivity() {
             val c = cars.getJSONObject(i)
             ids.add(c.getLong("id"))
             val isBike = c.optString("type", "car") == "bike"
-            val est = if (isBike) 0.0 else c.optDouble("estConsumption", 6.8)
+            val est = if (isBike) 0.0 else getAverageConsumptionForCar(c.getLong("id"))
             consumptions.add(est)
             val icon = if (isBike) "🚵" else "🚘"
             val suffix = if (isBike) tr("Bici/VMP", "Bike/Scooter") else "${String.format("%.1f", est)}L"
@@ -900,26 +864,52 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
             updateButtonState(true)
         } else {
-            val unlocked = saveCurrentTripAndCheckAchievements()
-            stopService(Intent(this, TrackService::class.java))
-            updateButtonState(false)
-            renderRecentHistory()
-            if (unlocked.isNotEmpty()) {
-                AlertDialog.Builder(this)
-                    .setTitle(tr("🏆 ¡LOGRO DESBLOQUEADO!", "🏆 TROPHY UNLOCKED!"))
-                    .setMessage(unlocked.joinToString("\n") { "• 🏆 $it" })
-                    .setPositiveButton("OK", null)
-                    .show()
+            val dist = TrackService.distanceKm
+            val sec = TrackService.activeDurationSec
+            val avg = if (sec > 5) (dist / (sec / 3600.0)) else 0.0
+
+            // Filtro anti-falso positivo: descartar si < 50 metros y velocidad media < 3 km/h
+            if (dist < 0.05 && avg < 3.0) {
+                stopService(Intent(this, TrackService::class.java))
+                updateButtonState(false)
+                Toast.makeText(
+                    this,
+                    tr("⚠️ Trayecto descartado (< 50 m y < 3 km/h)", "⚠️ Trip discarded (< 50 m & < 3 km/h)"),
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
+            val activeId = getActiveCarId()
+            val bike = isCarBike(activeId)
+            if (bike) {
+                val unlocked = saveCurrentTripAndCheckAchievements(0.0, 0.0)
+                stopService(Intent(this, TrackService::class.java))
+                updateButtonState(false)
+                renderRecentHistory()
+                if (unlocked.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle(tr("🏆 ¡LOGRO DESBLOQUEADO!", "🏆 TROPHY UNLOCKED!"))
+                        .setMessage(unlocked.joinToString("\n") { "• 🏆 $it" })
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            } else {
+                showFinishTripReviewDialog(activeId, dist, sec, avg)
             }
         }
     }
 
     internal fun updateButtonState(tracking: Boolean) {
         if (tracking) {
-            styleActionButton(btnStartStop, "stop", tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE"))
+            btnStartStop?.text = tr("⏹ FINALIZAR RUTA", "⏹ STOP ROUTE")
+            btnStartStop?.background = roundedBox("#F43F5E", 24f)
+            btnStartStop?.setTextColor(Color.WHITE)
             btnPauseResume?.visibility = View.VISIBLE
         } else {
-            styleActionButton(btnStartStop, "start", tr("▶ INICIAR RUTA", "▶ START ROUTE"))
+            btnStartStop?.text = tr("▶ INICIAR RUTA", "▶ START ROUTE")
+            btnStartStop?.background = roundedBox("#10B981", 24f)
+            btnStartStop?.setTextColor(pc("#0B0F19"))
             btnPauseResume?.visibility = View.GONE
             tvPauseBanner?.visibility = View.GONE
         }
@@ -937,8 +927,7 @@ class MainActivity : AppCompatActivity() {
         tvSpeed?.text = String.format("%.0f", TrackService.currentSpeedKmh)
         tvMaxSpeed?.text = "${String.format("%.0f", TrackService.maxSpeedKmh)} km/h"
         tvAvgSpeed?.text = "${String.format("%.1f", avg)} km/h"
-        tvDistance?.text = if (Skin.premium) "${String.format("%.2f", dist)} km"
-        else "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
+        tvDistance?.text = "${String.format("%.2f", dist)} km (${String.format("%02d:%02d", sec / 60, sec % 60)})"
         tvElapsed?.text = String.format("%02d:%02d", sec / 60, sec % 60)
 
         if (bike) {
@@ -951,15 +940,16 @@ class MainActivity : AppCompatActivity() {
             tvCost?.visibility = View.VISIBLE
             tvLitersTitleHud?.visibility = View.VISIBLE
             tvLiters?.visibility = View.VISIBLE
-            tvCost?.text = if (Skin.premium) "${String.format("%.2f", lit * price)} €"
-            else "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)"
+            tvCost?.text = "${String.format("%.2f", lit * price)} € (${String.format("%.1f", lit)}L)"
             tvLiters?.text = "${String.format("%.1f", lit)} L"
         }
 
         if (TrackService.isTracking) {
             btnPauseResume?.visibility = View.VISIBLE
             if (TrackService.isPaused) {
-                styleActionButton(btnPauseResume, "resume", tr("▶ Reanudar", "▶ Resume"))
+                btnPauseResume?.text = tr("▶ Reanudar", "▶ Resume")
+                btnPauseResume?.background = roundedBox("#10B981", 24f)
+                btnPauseResume?.setTextColor(pc("#0B0F19"))
                 tvPauseBanner?.visibility = View.VISIBLE
                 tvPauseBanner?.text = if (TrackService.isAutoPaused) {
                     tr("⏸ AUTO-PAUSA (+3m). Reanuda en ${TrackService.movingResumeSec}/10s", "⏸ AUTO-PAUSE. Resumes in ${TrackService.movingResumeSec}/10s")
@@ -967,7 +957,9 @@ class MainActivity : AppCompatActivity() {
                     tr("⏸ PAUSA (${TrackService.movingResumeSec}/10s)", "⏸ PAUSED (${TrackService.movingResumeSec}/10s)")
                 }
             } else {
-                styleActionButton(btnPauseResume, "pause", tr("⏸ Pausa", "⏸ Pause"))
+                btnPauseResume?.text = tr("⏸ Pausa", "⏸ Pause")
+                btnPauseResume?.background = roundedBox("#F59E0B", 24f)
+                btnPauseResume?.setTextColor(pc("#0B0F19"))
                 tvPauseBanner?.visibility = View.GONE
             }
         }

@@ -25,6 +25,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -127,43 +128,28 @@ internal fun MainActivity.createOneTimeTipCard(prefKey: String, titleEs: String,
     return card
 }
 
+internal fun pc(hex: String): Int = Color.parseColor(hex)
+
 internal fun MainActivity.roundedBox(fillHex: String, radiusDp: Float = 28f, strokeHex: String? = null, strokeWidthPx: Int = 2): GradientDrawable {
     val fill = pc(fillHex)
     return GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
-        if (Skin.premium) {
-            // Premium: esquinas más amplias, degradado sutil de profundidad y filetes finos y tenues
-            cornerRadius = radiusDp * 1.15f
-            if (Color.alpha(fill) == 255 && radiusDp > 0f) {
-                orientation = GradientDrawable.Orientation.TOP_BOTTOM
-                colors = intArrayOf(Skin.lighten(fill, 0.045f), fill)
-            } else {
-                setColor(fill)
-            }
-            if (strokeHex != null) {
-                val sc = pc(strokeHex)
-                setStroke(2, if (Skin.isAccent(sc)) Skin.withAlpha(sc, 120) else sc)
-            }
-        } else {
-            cornerRadius = radiusDp
-            setColor(fill)
-            if (strokeHex != null) setStroke(strokeWidthPx, pc(strokeHex))
-        }
+        cornerRadius = radiusDp
+        setColor(fill)
+        if (strokeHex != null) setStroke(strokeWidthPx, pc(strokeHex))
     }
 }
 
 internal fun MainActivity.modernButton(txt: String, bgHex: String, txtHex: String = "#FFFFFF", onClick: () -> Unit): Button {
     return Button(this).apply {
-        text = if (Skin.premium) Skin.clean(txt) else txt
+        text = txt
         textSize = 13f
         isAllCaps = false
-        setTypeface(Skin.typeface(true, 13f), if (Skin.premium) Typeface.NORMAL else Typeface.BOLD)
-        if (Skin.premium) letterSpacing = 0.02f
+        setTypeface(null, Typeface.BOLD)
         setTextColor(pc(txtHex))
         background = roundedBox(bgHex, 24f)
         setPadding(24, 16, 24, 16)
         setOnClickListener { onClick() }
-        if (Skin.premium) premiumButtonStyle(this, bgHex)
     }
 }
 
@@ -522,6 +508,29 @@ internal fun MainActivity.createDynamicTelemetryCard(jsonObj: JSONObject): View 
     addBenchBox("80 - 120 km/h", t80to120, "#F43F5E")
     card.addView(benchRow)
 
+    val t400m = jsonObj.optDouble("best0to400mSec", 0.0)
+    val t1000m = jsonObj.optDouble("best0to1000mSec", 0.0)
+    val distBenchRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 }
+    }
+    fun addDistBenchBox(title: String, secVal: Double, colorHex: String) {
+        val b = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBox("#0F172A", 18f, "#26334D")
+            setPadding(10, 12, 10, 12)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(4, 0, 4, 0) }
+        }
+        b.addView(label(title, 10f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
+        val valStr = if (secVal > 0.0) "${String.format(Locale.US, "%.2f", secVal)} s" else "— s"
+        b.addView(label(valStr, 15f, if (secVal > 0.0) colorHex else "#64748B", true).apply { gravity = Gravity.CENTER; setPadding(0, 4, 0, 0) })
+        distBenchRow.addView(b)
+    }
+    addDistBenchBox("0 - 400 m", t400m, "#FBBF24")
+    addDistBenchBox("0 - 1 km", t1000m, "#A855F7")
+    card.addView(distBenchRow)
+
     return card
 }
 
@@ -759,29 +768,10 @@ internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, is
     }
     val icon = if (tripIsBike) "🚵" else "🚗"
     val checkMark = if (historySelectMode) (if (isSel) "☑ " else "☐ ") else ""
-    if (Skin.premium) {
-        // Premium: nombre y fecha arriba, la distancia como cifra protagonista y los datos secundarios en una línea
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}", 14f, "#F8FAFC", true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        head.addView(label(item.optString("date"), 12f, "#94A3B8"))
-        card.addView(head)
-        val big = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(0, 8, 0, 4) }
-        big.addView(label(String.format("%.1f", dist), 34f, "#F8FAFC", true))
-        big.addView(label(" km", 14f, "#94A3B8").apply { setPadding(6, 0, 0, 8) })
-        big.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        big.addView(label("Ø ${String.format("%.0f", avgSpd)}   ▲ ${String.format("%.0f", maxSpd)} km/h", 12f, "#38BDF8").apply { setPadding(0, 0, 0, 8) })
-        card.addView(big)
-        if (!tripIsBike) {
-            card.addView(label("${String.format("%.2f", lit)} L   ·   ${String.format("%.2f", lit * price)} €", 12f, "#10B981"))
-        }
-    } else {
-        card.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
-        card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
-        if (!tripIsBike) {
-            card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
-        }
+    card.addView(label("$checkMark$icon ${item.optString("carName", "Vehículo")}   •   ${item.optString("date")}", 14f, "#F8FAFC", true))
+    card.addView(label("${String.format("%.2f", dist)} km   |   ${tr("Media", "Avg")}: ${String.format("%.1f", avgSpd)} km/h   |   📍 ${String.format("%.0f", maxSpd)} km/h", 13f, "#38BDF8").apply { setPadding(0, 6, 0, 6) })
+    if (!tripIsBike) {
+        card.addView(label("⛽ ${String.format("%.2f", lit)} L   •   💶 ${String.format("%.2f", lit * price)} €", 13f, "#10B981", true))
     }
     return card
 }
@@ -789,15 +779,10 @@ internal fun MainActivity.createTripHistoryCard(index: Int, item: JSONObject, is
 
 internal fun MainActivity.label(txt: String, size: Float, hex: String, bold: Boolean = false): TextView {
     return TextView(this).apply {
-        text = if (Skin.premium && bold && size >= 15f) Skin.clean(txt) else txt
+        text = txt
         textSize = size
-        if (Skin.premium) setLineSpacing(0f, 1.18f)
         setTextColor(pc(hex))
-        if (bold) {
-            if (Skin.premium) setTypeface(Skin.typeface(true, size), Typeface.NORMAL) else setTypeface(null, Typeface.BOLD)
-        }
-        // Premium: los rótulos pequeños en MAYÚSCULAS llevan espaciado de letras (aspecto de instrumento)
-        if (Skin.premium && size <= 13f && txt.length > 3 && txt == txt.uppercase() && txt.any { it.isLetter() }) letterSpacing = 0.08f
+        if (bold) setTypeface(null, Typeface.BOLD)
     }
 }
 
@@ -947,4 +932,89 @@ internal fun MainActivity.confirmDeleteSelectedTrips(onChanged: () -> Unit) {
         }
         .setNegativeButton(tr("Cancelar", "Cancel"), null)
         .show()
+}
+
+
+// =========================================================================================
+// UTILIDADES DE ORIENTACIÓN Y DESLIZAMIENTO LATERAL EN GARAJE
+// =========================================================================================
+
+internal fun MainActivity.isLandscape(): Boolean =
+    resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+internal fun MainActivity.mapH(base: Int): Int =
+    if (isLandscape()) minOf(base, (resources.displayMetrics.heightPixels * 0.80f).toInt()) else base
+
+internal fun MainActivity.pageHPad(base: Int = 32): Int =
+    if (isLandscape()) maxOf(base, (resources.displayMetrics.widthPixels * 0.14f).toInt()) else base
+
+internal class SwipeScrollView(ctx: Context) : ScrollView(ctx) {
+    var onSwipe: ((Int) -> Unit)? = null
+
+    private val detector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            if (e1 == null) return false
+            val dx = e2.x - e1.x
+            val dy = e2.y - e1.y
+            if (Math.abs(dx) > 140f && Math.abs(dx) > Math.abs(dy) * 1.6f && Math.abs(velocityX) > 600f) {
+                onSwipe?.invoke(if (dx < 0) 1 else -1)
+                return true
+            }
+            return false
+        }
+    })
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (onSwipe != null) detector.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+}
+
+internal fun animateSwap(v: View, dir: Int, change: () -> Unit) {
+    v.animate().cancel()
+    v.animate().translationX(-dir * 90f).alpha(0f).setDuration(90L).withEndAction {
+        change()
+        v.translationX = dir * 90f
+        v.animate().translationX(0f).alpha(1f).setDuration(140L).start()
+    }.start()
+}
+
+internal fun MainActivity.swipeGarageVehicle(dir: Int) {
+    val cars = getCarsArray()
+    val n = cars.length()
+    if (n < 2) return
+    var cur = 0
+    for (i in 0 until n) if (cars.getJSONObject(i).getLong("id") == selectedGarageCarId) cur = i
+    val next = ((cur + dir) % n + n) % n
+    val change = {
+        selectedGarageCarId = cars.getJSONObject(next).getLong("id")
+        renderGarageSection()
+    }
+    val v = viewGarageContainer
+    if (v != null) animateSwap(v, dir, change) else change()
+}
+
+internal fun MainActivity.createVehicleHeader(title: String, multi: Boolean): View {
+    val row = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, 16, 0, 8)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    fun arrow(sym: String, dir: Int): TextView = TextView(this).apply {
+        text = sym
+        textSize = 28f
+        gravity = Gravity.CENTER
+        setTextColor(pc("#38BDF8"))
+        setPadding(30, 0, 30, 4)
+        visibility = if (multi) View.VISIBLE else View.INVISIBLE
+        setOnClickListener { swipeGarageVehicle(dir) }
+    }
+    row.addView(arrow("‹", -1))
+    row.addView(label(title, 14f, "#38BDF8", true).apply {
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    })
+    row.addView(arrow("›", 1))
+    return row
 }
