@@ -530,11 +530,17 @@ internal fun MainActivity.getAverageConsumptionForCar(carId: Long): Double {
 internal data class CarPerformanceRecords(
     val carId: Long,
     val maxSpeedKmh: Double,
+    val maxSpeedTripId: Long,
     val best0to100Sec: Double,
+    val best0to100TripId: Long,
     val best60to100Sec: Double,
+    val best60to100TripId: Long,
     val best80to120Sec: Double,
+    val best80to120TripId: Long,
     val best0to400mSec: Double,
+    val best0to400mTripId: Long,
     val best0to1000mSec: Double,
+    val best0to1000mTripId: Long,
     val maxLatG: Double,
     val maxBrakeG: Double,
     val maxAccelG: Double,
@@ -545,35 +551,49 @@ internal data class CarPerformanceRecords(
 
 internal fun MainActivity.getCarPerformanceRecords(carId: Long): CarPerformanceRecords {
     var maxSpd = 0.0
+    var maxSpdTripId = -1L
     var b0100 = 0.0
+    var b0100TripId = -1L
     var b60100 = 0.0
+    var b60100TripId = -1L
     var b80120 = 0.0
+    var b80120TripId = -1L
     var b400m = 0.0
+    var b400mTripId = -1L
     var b1000m = 0.0
+    var b1000mTripId = -1L
     var mLat = 0.0
     var mBrake = 0.0
     var mAccel = 0.0
     var totalKm = 0.0
     var tripsCount = 0
 
-    fun ingest(obj: JSONObject, countTrip: Boolean) {
-        if (obj.optLong("carId", -1L) != carId) return
-        if (countTrip) {
-            tripsCount++
-            totalKm += obj.optDouble("distanceKm", 0.0)
-        }
+    val trips = getTripsArray()
+    for (i in 0 until trips.length()) {
+        val obj = trips.getJSONObject(i)
+        if (obj.optLong("carId", -1L) != carId) continue
+        val tid = obj.optLong("id", -1L)
+        tripsCount++
+        totalKm += obj.optDouble("distanceKm", 0.0)
+
         val spd = obj.optDouble("maxSpeedKmh", 0.0)
-        if (spd > maxSpd) maxSpd = spd
+        if (spd > maxSpd) { maxSpd = spd; maxSpdTripId = tid }
+
         val t0100 = obj.optDouble("best0to100Sec", 0.0)
-        if (t0100 > 0.0 && (b0100 == 0.0 || t0100 < b0100)) b0100 = t0100
+        if (t0100 > 0.0 && (b0100 == 0.0 || t0100 < b0100)) { b0100 = t0100; b0100TripId = tid }
+
         val t60100 = obj.optDouble("best60to100Sec", 0.0)
-        if (t60100 > 0.0 && (b60100 == 0.0 || t60100 < b60100)) b60100 = t60100
+        if (t60100 > 0.0 && (b60100 == 0.0 || t60100 < b60100)) { b60100 = t60100; b60100TripId = tid }
+
         val t80120 = obj.optDouble("best80to120Sec", 0.0)
-        if (t80120 > 0.0 && (b80120 == 0.0 || t80120 < b80120)) b80120 = t80120
+        if (t80120 > 0.0 && (b80120 == 0.0 || t80120 < b80120)) { b80120 = t80120; b80120TripId = tid }
+
         val t400 = obj.optDouble("best0to400mSec", 0.0)
-        if (t400 > 0.0 && (b400m == 0.0 || t400 < b400m)) b400m = t400
+        if (t400 > 0.0 && (b400m == 0.0 || t400 < b400m)) { b400m = t400; b400mTripId = tid }
+
         val t1000 = obj.optDouble("best0to1000mSec", 0.0)
-        if (t1000 > 0.0 && (b1000m == 0.0 || t1000 < b1000m)) b1000m = t1000
+        if (t1000 > 0.0 && (b1000m == 0.0 || t1000 < b1000m)) { b1000m = t1000; b1000mTripId = tid }
+
         val lg = obj.optDouble("maxLatG", 0.0)
         if (lg > mLat) mLat = lg
         val bg = obj.optDouble("maxBrakeG", 0.0)
@@ -582,23 +602,47 @@ internal fun MainActivity.getCarPerformanceRecords(carId: Long): CarPerformanceR
         if (ag > mAccel) mAccel = ag
     }
 
-    val trips = getTripsArray()
-    for (i in 0 until trips.length()) ingest(trips.getJSONObject(i), true)
-
     val stages = getStagesArray()
     for (i in 0 until stages.length()) {
         val runs = stages.getJSONObject(i).optJSONArray("runs") ?: continue
-        for (r in 0 until runs.length()) ingest(runs.getJSONObject(r), false)
+        for (r in 0 until runs.length()) {
+            val obj = runs.getJSONObject(r)
+            if (obj.optLong("carId", -1L) != carId) continue
+            val spd = obj.optDouble("maxSpeedKmh", 0.0)
+            if (spd > maxSpd) maxSpd = spd
+            val t0100 = obj.optDouble("best0to100Sec", 0.0)
+            if (t0100 > 0.0 && (b0100 == 0.0 || t0100 < b0100)) b0100 = t0100
+            val t60100 = obj.optDouble("best60to100Sec", 0.0)
+            if (t60100 > 0.0 && (b60100 == 0.0 || t60100 < b60100)) b60100 = t60100
+            val t80120 = obj.optDouble("best80to120Sec", 0.0)
+            if (t80120 > 0.0 && (b80120 == 0.0 || t80120 < b80120)) b80120 = t80120
+            val t400 = obj.optDouble("best0to400mSec", 0.0)
+            if (t400 > 0.0 && (b400m == 0.0 || t400 < b400m)) b400m = t400
+            val t1000 = obj.optDouble("best0to1000mSec", 0.0)
+            if (t1000 > 0.0 && (b1000m == 0.0 || t1000 < b1000m)) b1000m = t1000
+            val lg = obj.optDouble("maxLatG", 0.0)
+            if (lg > mLat) mLat = lg
+            val bg = obj.optDouble("maxBrakeG", 0.0)
+            if (bg > mBrake) mBrake = bg
+            val ag = obj.optDouble("maxAccelG", 0.0)
+            if (ag > mAccel) mAccel = ag
+        }
     }
 
     return CarPerformanceRecords(
         carId = carId,
         maxSpeedKmh = maxSpd,
+        maxSpeedTripId = maxSpdTripId,
         best0to100Sec = b0100,
+        best0to100TripId = b0100TripId,
         best60to100Sec = b60100,
+        best60to100TripId = b60100TripId,
         best80to120Sec = b80120,
+        best80to120TripId = b80120TripId,
         best0to400mSec = b400m,
+        best0to400mTripId = b400mTripId,
         best0to1000mSec = b1000m,
+        best0to1000mTripId = b1000mTripId,
         maxLatG = mLat,
         maxBrakeG = mBrake,
         maxAccelG = mAccel,

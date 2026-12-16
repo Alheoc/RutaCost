@@ -53,6 +53,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     private var prevDistSampleMs = 0L
     private var recorded400mThisLaunch = false
     private var recorded1000mThisLaunch = false
+    private var fusedSpeedKmh = 0.0
+    private var lastFusionTickMs = 0L
 
     // Buffer de suavizado de altitud GPS (5 muestras)
     private val altitudeWindow = ArrayDeque<Double>()
@@ -238,6 +240,26 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             } else {
                 filteredSensorG = 0.0
             }
+
+            // Integración ligera de velocidad entre fixes GPS (ayuda en aceleraciones fuertes sin crear hilos extra)
+            if (lastFusionTickMs > 0L && now > lastFusionTickMs && (now - lastFusionTickMs) <= 250L && (now - lastLocationUpdateMs) <= 1200L) {
+                val dtS = (now - lastFusionTickMs) / 1000.0
+                if (filteredSensorG > 0.08 && abs(gpsLonG) > 0.05) {
+                    val signLon = if (gpsLonG >= 0.0) 1.0 else -1.0
+                    val accelMs2 = signLon * filteredSensorG * 9.80665
+                    val nextSpd = (fusedSpeedKmh + accelMs2 * dtS * 3.6).coerceIn(0.0, 380.0)
+                    fusedSpeedKmh = nextSpd
+                    if (nextSpd > currentSpeedKmh && (now - lastLocationUpdateMs) in 80..900) {
+                        currentSpeedKmh = nextSpd
+                        if (currentSpeedKmh > maxSpeedKmh) {
+                            maxSpeedKmh = currentSpeedKmh
+                            currentGeoPoint?.let { maxSpeedPoint = it }
+                        }
+                        updateAccelerationBenchmarks(currentSpeedKmh, now)
+                    }
+                }
+            }
+            lastFusionTickMs = now
         }
     }
 
@@ -295,7 +317,10 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         }
 
         val rawSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6) else 0.0
-        currentSpeedKmh = if (rawSpeedKmh < 1.8) 0.0 else rawSpeedKmh
+        val cleanGpsSpd = if (rawSpeedKmh < 1.8) 0.0 else rawSpeedKmh
+        currentSpeedKmh = cleanGpsSpd
+        fusedSpeedKmh = cleanGpsSpd
+        lastFusionTickMs = nowMs
 
         // Suavizado de altitud GPS (media móvil de 5 puntos)
         if (loc.hasAltitude()) {

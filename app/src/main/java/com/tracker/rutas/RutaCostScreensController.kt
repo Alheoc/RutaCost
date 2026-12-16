@@ -1238,6 +1238,26 @@ internal fun MainActivity.renderGarageSection() {
 // ==================== LOGROS Y TOP 5 ====================
 
 
+internal fun MainActivity.openTripByIdFromRecord(tripId: Long) {
+    if (tripId <= 0L) {
+        Toast.makeText(this, tr("Sin trayecto asociado a este récord", "No trip linked to this record"), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val arr = getTripsArray()
+    for (i in 0 until arr.length()) {
+        val obj = arr.getJSONObject(i)
+        if (obj.optLong("id", -1L) == tripId) {
+            drawSavedRouteOnMainMap(obj)
+            showTripMapAndEditDialog(i, obj) {
+                if (currentSection == 3) renderAchievementsSection()
+                if (currentSection == 4) renderProfileSection()
+            }
+            return
+        }
+    }
+    Toast.makeText(this, tr("Trayecto no encontrado en el historial", "Trip not found in history"), Toast.LENGTH_SHORT).show()
+}
+
 internal fun MainActivity.buildCarPerformanceRecordsView(carId: Long): View {
     val rec = getCarPerformanceRecords(carId)
     val isBike = isCarBike(carId)
@@ -1252,8 +1272,12 @@ internal fun MainActivity.buildCarPerformanceRecordsView(carId: Long): View {
         background = roundedBox("#161F30", 26f, "#F43F5E", 2)
         setPadding(24, 20, 24, 20)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
+        if (rec.maxSpeedTripId > 0L) {
+            setOnClickListener { openTripByIdFromRecord(rec.maxSpeedTripId) }
+        }
     }
-    topCard.addView(label(tr("🏁 RÉCORD DE VELOCIDAD PUNTA", "🏁 TOP SPEED RECORD"), 11f, "#94A3B8", true))
+    val topHeader = if (rec.maxSpeedTripId > 0L) tr("🏁 RÉCORD DE VELOCIDAD PUNTA (Toca para ver ruta)", "🏁 TOP SPEED RECORD (Tap for trip)") else tr("🏁 RÉCORD DE VELOCIDAD PUNTA", "🏁 TOP SPEED RECORD")
+    topCard.addView(label(topHeader, 11f, "#94A3B8", true))
     val spdTxt = if (rec.maxSpeedKmh > 0.0) "${String.format(Locale.US, "%.0f", rec.maxSpeedKmh)} km/h" else "— km/h"
     topCard.addView(label(spdTxt, 34f, "#F43F5E", true).apply { setPadding(0, 4, 0, 6) })
     val subSummary = if (isBike) {
@@ -1271,15 +1295,18 @@ internal fun MainActivity.buildCarPerformanceRecordsView(carId: Long): View {
         setPadding(20, 18, 20, 18)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 14 }
     }
-    perfCard.addView(label(tr("⚡ RÉCORDS DE PERFORMANCE", "⚡ PERFORMANCE RECORDS"), 12f, "#38BDF8", true).apply { setPadding(4, 0, 0, 12) })
+    perfCard.addView(label(tr("⚡ RÉCORDS DE PERFORMANCE (Toca cada marca)", "⚡ PERFORMANCE RECORDS (Tap any mark)"), 12f, "#38BDF8", true).apply { setPadding(4, 0, 0, 12) })
 
-    fun makePerfCell(parent: LinearLayout, title: String, secVal: Double, colorHex: String) {
+    fun makePerfCell(parent: LinearLayout, title: String, secVal: Double, colorHex: String, tripId: Long) {
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBox("#0F172A", 20f, "#26334D")
+            background = roundedBox("#0F172A", 20f, if (tripId > 0L && secVal > 0.0) colorHex else "#26334D")
             setPadding(12, 16, 12, 16)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(6, 0, 6, 0) }
+            if (tripId > 0L && secVal > 0.0) {
+                setOnClickListener { openTripByIdFromRecord(tripId) }
+            }
         }
         cell.addView(label(title, 11f, "#94A3B8", true).apply { gravity = Gravity.CENTER })
         val vStr = if (secVal > 0.0) "${String.format(Locale.US, "%.2f", secVal)} s" else "— s"
@@ -1294,17 +1321,17 @@ internal fun MainActivity.buildCarPerformanceRecordsView(carId: Long): View {
         orientation = LinearLayout.HORIZONTAL
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
     }
-    makePerfCell(rowSpd, "0 - 100 km/h", rec.best0to100Sec, "#10B981")
-    makePerfCell(rowSpd, "60 - 100 km/h", rec.best60to100Sec, "#38BDF8")
-    makePerfCell(rowSpd, "80 - 120 km/h", rec.best80to120Sec, "#F43F5E")
+    makePerfCell(rowSpd, "0 - 100 km/h", rec.best0to100Sec, "#10B981", rec.best0to100TripId)
+    makePerfCell(rowSpd, "60 - 100 km/h", rec.best60to100Sec, "#38BDF8", rec.best60to100TripId)
+    makePerfCell(rowSpd, "80 - 120 km/h", rec.best80to120Sec, "#F43F5E", rec.best80to120TripId)
     perfCard.addView(rowSpd)
 
     val rowDist = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
     }
-    makePerfCell(rowDist, "0 - 400 m", rec.best0to400mSec, "#FBBF24")
-    makePerfCell(rowDist, "0 - 1 km", rec.best0to1000mSec, "#A855F7")
+    makePerfCell(rowDist, "0 - 400 m", rec.best0to400mSec, "#FBBF24", rec.best0to400mTripId)
+    makePerfCell(rowDist, "0 - 1 km", rec.best0to1000mSec, "#A855F7", rec.best0to1000mTripId)
     perfCard.addView(rowDist)
 
     val peakG = maxOf(rec.maxLatG, rec.maxBrakeG, rec.maxAccelG)
@@ -1796,6 +1823,26 @@ internal fun MainActivity.renderSettingsSection() {
         }
     }
     prefsCard.addView(perfSpinner)
+
+    val btnGtaVi = modernButton(
+        if (gtaTheme) tr("🌴 Estética GTA VI (Vice Neon): ACTIVA", "🌴 GTA VI Aesthetic (Vice Neon): ON")
+        else tr("🌴 Activar Edición GTA VI", "🌴 Enable GTA VI Edition"),
+        if (gtaTheme) "#FF2E93" else "#23153E",
+        if (gtaTheme) "#FFFFFF" else "#FF2E93"
+    ) {
+        gtaTheme = !gtaTheme
+        prefs.edit().putBoolean("gta_vi_theme", gtaTheme).apply()
+        Toast.makeText(
+            this,
+            if (gtaTheme) tr("🌴 ¡Bienvenido a Vice! Estética GTA VI activada", "🌴 Welcome to Vice! GTA VI theme active")
+            else tr("Estética estándar restaurada", "Standard theme restored"),
+            Toast.LENGTH_SHORT
+        ).show()
+        rebuildEntireUI(5)
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 12 }
+    }
+    prefsCard.addView(btnGtaVi)
 
     val btnDarkMap = modernButton(
         if (isDarkMap) tr("🌙 Mapa en Modo Oscuro: ACTIVADO", "🌙 Dark Mode Map: ON")
