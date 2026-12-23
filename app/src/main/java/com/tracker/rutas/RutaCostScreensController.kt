@@ -1854,29 +1854,41 @@ internal fun MainActivity.renderSettingsSection() {
     })
     container.addView(prefsCard)
 
-    val aboutCard = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = roundedBox("#161F30", 28f, "#26334D")
-        setPadding(24, 22, 24, 22)
-    }
-    aboutCard.addView(label(tr("ℹ️ ACERCA DE RUTACOST + ANDROID AUTO", "ℹ️ ABOUT RUTACOST + ANDROID AUTO"), 15f, "#10B981", true))
-    aboutCard.addView(label(
-        tr("Compatible con Android Auto: conecta el móvil al coche para ver velocidad, punta, media, distancia y Delta en la consola del vehículo.",
-           "Android Auto compatible: connect your phone to your car to see live speed, peak, average, distance and Delta on your car display."),
-        13f, "#CBD5E1"
-    ).apply { setPadding(0, 8, 0, 18) })
-
     val signatureBox = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        background = roundedBox("#0F172A", 22f, "#38BDF8")
+        background = roundedBox("#0F172A", 22f, if (devMode) "#10B981" else "#38BDF8")
         setPadding(20, 18, 20, 18)
+        setOnClickListener {
+            devTapCount++
+            if (devTapCount >= 10) {
+                devTapCount = 0
+                devMode = !devMode
+                prefs.edit().putBoolean("dev_mode", devMode).apply()
+                Toast.makeText(
+                    this@renderSettingsSection,
+                    if (devMode) tr("🛠️ Modo desarrollador ACTIVADO (Tramos visible)", "🛠️ Developer mode ON (Stages visible)")
+                    else tr("🛠️ Modo desarrollador DESACTIVADO", "🛠️ Developer mode OFF"),
+                    Toast.LENGTH_LONG
+                ).show()
+                rebuildEntireUI(5)
+            } else if (devTapCount >= 6) {
+                val rem = 10 - devTapCount
+                Toast.makeText(
+                    this@renderSettingsSection,
+                    tr("Pulsa $rem veces más para modo desarrollador", "Tap $rem more times for developer mode"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
     }
-    signatureBox.addView(label("Autor: @Alheoc", 15f, "#38BDF8", true).apply { gravity = Gravity.CENTER })
+    signatureBox.addView(label("Autor: @Alheoc", 15f, if (devMode) "#10B981" else "#38BDF8", true).apply { gravity = Gravity.CENTER })
     signatureBox.addView(label("Alejandro Herrera", 14f, "#F8FAFC", true).apply { gravity = Gravity.CENTER; setPadding(0, 2, 0, 4) })
-    aboutCard.addView(signatureBox)
+    if (devMode) {
+        signatureBox.addView(label(tr("🛠️ Modo desarrollador activo", "🛠️ Developer mode active"), 11f, "#10B981", true).apply { gravity = Gravity.CENTER })
+    }
 
-    container.addView(aboutCard)
+    container.addView(signatureBox)
 }
 
 

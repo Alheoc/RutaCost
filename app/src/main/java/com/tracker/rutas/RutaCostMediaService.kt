@@ -72,6 +72,7 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
             isActive = true
         }
         sessionToken = mediaSession.sessionToken
+        startTrackingRun()
         handler.post(ticker)
     }
 
@@ -97,10 +98,16 @@ class RutaCostMediaService : MediaBrowserServiceCompat() {
     private fun startTrackingRun() {
         if (!TrackService.isTracking) {
             val svc = Intent(this, TrackService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc)
-            } else {
-                startService(svc)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc)
+                } else {
+                    startService(svc)
+                }
+            } catch (_: Exception) {
+                try {
+                    startService(svc)
+                } catch (_: Exception) {}
             }
         }
     }

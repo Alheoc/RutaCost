@@ -65,6 +65,8 @@ class MainActivity : AppCompatActivity() {
 
     internal var isEn = false
     internal var isDarkMap = true
+    internal var devMode = false
+    internal var devTapCount = 0
     internal var currentSection = 0
     internal fun tr(es: String, en: String): String = if (isEn) en else es
 
@@ -268,6 +270,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("rutacost_prefs", Context.MODE_PRIVATE)
         isEn = prefs.getInt("app_lang_idx", 0) == 1
         isDarkMap = prefs.getBoolean("map_dark_mode", true)
+        devMode = prefs.getBoolean("dev_mode", false)
         plannerMarketFuelPrice = parseDoubleSafe(prefs.getString("last_market_price", "1.589") ?: "1.589").takeIf { it > 0.5 } ?: 1.589
 
         applyPerformanceMode()
@@ -454,6 +457,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 addView(iconTv)
                 addView(labelTv)
+                if (index == 2 && !devMode) visibility = View.GONE
                 setOnClickListener { showSection(index) }
             }
             bottomDockButtons.add(tabBox)
@@ -745,22 +749,31 @@ class MainActivity : AppCompatActivity() {
 
 
     internal fun showSection(pos: Int) {
+        val targetPos = if (pos == 2 && !devMode) 0 else pos
+        if (targetPos != 0 && savedRoutePoints.isNotEmpty()) {
+            savedRoutePoints = emptyList()
+            savedRouteSpeeds = emptyList()
+            savedRouteMaxPoint = null
+            savedRouteMaxSpeedVal = 0.0
+            savedRouteIsBike = false
+            mapView?.invalidate()
+        }
         historySelectMode = false
         historySelectedKeys.clear()
-        currentSection = pos
+        currentSection = targetPos
         isSubscreenPlannerOpen = false
         plannerMapTapMode = 0
         (viewPlannerContainer?.parent as? View)?.visibility = View.GONE
         viewPlannerContainer?.visibility = View.GONE
-        viewMapContainer?.visibility = if (pos == 0) View.VISIBLE else View.GONE
-        (viewGarageContainer?.parent as? View)?.visibility = if (pos == 1) View.VISIBLE else View.GONE
-        (viewStagesContainer?.parent as? View)?.visibility = if (pos == 2) View.VISIBLE else View.GONE
-        (viewAchievementsContainer?.parent as? View)?.visibility = if (pos == 3) View.VISIBLE else View.GONE
-        (viewProfileContainer?.parent as? View)?.visibility = if (pos == 4) View.VISIBLE else View.GONE
-        (viewSettingsContainer?.parent as? View)?.visibility = if (pos == 5) View.VISIBLE else View.GONE
+        viewMapContainer?.visibility = if (targetPos == 0) View.VISIBLE else View.GONE
+        (viewGarageContainer?.parent as? View)?.visibility = if (targetPos == 1) View.VISIBLE else View.GONE
+        (viewStagesContainer?.parent as? View)?.visibility = if (targetPos == 2) View.VISIBLE else View.GONE
+        (viewAchievementsContainer?.parent as? View)?.visibility = if (targetPos == 3) View.VISIBLE else View.GONE
+        (viewProfileContainer?.parent as? View)?.visibility = if (targetPos == 4) View.VISIBLE else View.GONE
+        (viewSettingsContainer?.parent as? View)?.visibility = if (targetPos == 5) View.VISIBLE else View.GONE
 
         bottomDockButtons.forEachIndexed { idx, box ->
-            val active = (idx == pos)
+            val active = (idx == targetPos)
             val labelTv = box.getChildAt(1) as? TextView
             labelTv?.setTextColor(pc(if (active) "#38BDF8" else "#94A3B8"))
             box.background = if (active) roundedBox("#161F30", 24f, "#38BDF8", 3) else null
@@ -773,7 +786,7 @@ class MainActivity : AppCompatActivity() {
             background = roundedBox(if (hasGuide) "#FBBF24" else "#1E293B", 24f, "#38BDF8")
         }
 
-        when (pos) {
+        when (targetPos) {
             0 -> { refreshActiveCarSpinner(); refreshRecentFilterSpinner(); renderRecentHistory(); updateLiveUI() }
             1 -> renderGarageSection()
             2 -> renderStagesSection()
