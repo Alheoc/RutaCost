@@ -475,12 +475,176 @@ internal fun MainActivity.saveCurrentTripAndCheckAchievements(
         put("points", pts)
     }
 
+    val tripId = tripJson.getLong("id")
+    val tsSnap = TrackService.routeTimestamps.toList()
+    val brgSnap = TrackService.routeBearings.toList()
+
     val newHistory = JSONArray().apply { put(tripJson) }
     for (i in 0 until oldHistory.length()) newHistory.put(oldHistory.getJSONObject(i))
     saveTripsArray(newHistory)
 
+    // Reconstrucción automática en segundo plano de túneles / cortes GPS con OSRM (ruta más rápida y lógica)
+    if (TrackService.routePoints.size >= 2) {
+        reconstructTunnelGapsAsync(tripId, tsSnap, brgSnap)
+    }
+
     val after = getUnlockedTrophyTitlesForCar(activeId, newHistory)
     return (after - before).toList()
+}
+
+private fun fetchLogicalTunnelOsrm(
+    a: GeoPoint,
+    b: GeoPoint,
+    bearingA: Float,
+    bearingB: Float,
+    userAgent: String
+): Pair<List<GeoPoint>, Double>? {
+    fun query(useBearings: Boolean): Pair<List<GeoPoint>, Double>? {
+        return try {
+            val base = String.format(
+                Locale.US,
+                "https://router.project-osrm.org/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+                a.longitude, a.latitude, b.longitude, b.latitude
+            )
+            val urlStr = if (useBearings && bearingA >= 0f && bearingB >= 0f) {
+                val bA = ((bearingA.toInt() % 360) + 360) % 360
+                val bB = ((bearingB.toInt() % 360) + 360) % 360
+                "$base&bearings=$bA,45;$bB,45"
+            } else {
+                base
+            }
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("User-Agent", userAgent)
+            }
+            val root = JSONObject(conn.inputStream.bufferedReader().readText())
+            val routes = root.optJSONArray("routes")
+            if (routes != null && routes.length() > 0) {
+                // OSRM devuelve en routes[0] la ruta por carretera más rápida
+                val r0 = routes.getJSONObject(0)
+                val distKm = r0.optDouble("distance", 0.0) / 1000.0
+                val coords = r0.getJSONObject("geometry").getJSONArray("coordinates")
+                val pts = mutableListOf<GeoPoint>()
+                for (i in 0 until coords.length()) {
+                    val pair = coords.getJSONArray(i)
+                    pts.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
+                }
+                if (pts.size >= 2 && distKm > 0.05) Pair(pts, distKm) else null
+            } else null
+        } catch (_: Exception) { null }
+    }
+    // Primero intentamos forzando el sentido exacto de entrada y salida (evita cambios de sentido o vías de servicio)
+    return query(true) ?: query(false)
+}
+
+internal fun MainActivity.reconstructTunnelGapsAsync(
+    tripId: Long,
+    timestampsSnap: List<Long>,
+    bearingsSnap: List<Float>
+) {
+    val act = this
+    Thread {
+        try {
+            val allTrips = act.getTripsArray()
+            var targetIdx = -1
+            var tripObj: JSONObject? = null
+            for (i in 0 until allTrips.length()) {
+                val o = allTrips.getJSONObject(i)
+                if (o.optLong("id", -1L) == tripId) {
+                    targetIdx = i
+                    tripObj = o
+                    break
+                }
+            }
+            if (targetIdx == -1 || tripObj == null) return@Thread
+
+            val oldPts = tripObj.optJSONArray("points") ?: return@Thread
+            if (oldPts.length() < 2) return@Thread
+
+            val dBuf = FloatArray(1)
+            val newPts = JSONArray()
+            var totalAddedKm = 0.0
+            var reconstructedGaps = 0
+
+            newPts.put(oldPts.getJSONArray(0))
+
+            for (i in 1 until oldPts.length()) {
+                val prev = oldPts.getJSONArray(i - 1)
+                val curr = oldPts.getJSONArray(i)
+                val latA = prev.getDouble(0); val lonA = prev.getDouble(1)
+                val spdA = if (prev.length() >= 3) prev.optDouble(2, 60.0) else 60.0
+                val altA = if (prev.length() >= 4) prev.optDouble(3, 0.0) else 0.0
+
+                val latB = curr.getDouble(0); val lonB = curr.getDouble(1)
+                val spdB = if (curr.length() >= 3) curr.optDouble(2, 60.0) else 60.0
+                val altB = if (curr.length() >= 4) curr.optDouble(3, 0.0) else 0.0
+
+                Location.distanceBetween(latA, lonA, latB, lonB, dBuf)
+                val straightM = dBuf[0].toDouble()
+                val straightKm = straightM / 1000.0
+
+                val dtSec = if (i < timestampsSnap.size && (i - 1) < timestampsSnap.size) {
+                    ((timestampsSnap[i] - timestampsSnap[i - 1]) / 1000.0).coerceAtLeast(1.0)
+                } else {
+                    (straightKm / (((spdA + spdB) / 2.0).coerceAtLeast(30.0)) * 3600.0).coerceAtLeast(1.0)
+                }
+
+                // Detectar hueco de túnel / pérdida de señal GPS (>300 m y >12 s, o salto >500 m)
+                val isTunnelGap = (straightM >= 300.0 && dtSec >= 12.0) || straightM >= 500.0
+                if (isTunnelGap) {
+                    val bA = if ((i - 1) < bearingsSnap.size) bearingsSnap[i - 1] else -1f
+                    val bB = if (i < bearingsSnap.size) bearingsSnap[i] else -1f
+                    val osrmRes = fetchLogicalTunnelOsrm(GeoPoint(latA, lonA), GeoPoint(latB, lonB), bA, bB, act.packageName)
+
+                    if (osrmRes != null) {
+                        val (roadPts, osrmDistKm) = osrmRes
+                        // Validación lógica: la ruta por túnel debe ser coherente (ni más corta que la recta ni un rodeo > 2.5x)
+                        if (osrmDistKm >= straightKm * 0.95 && osrmDistKm <= straightKm * 2.5) {
+                            val tunnelSpd = (osrmDistKm / (dtSec / 3600.0)).coerceIn(20.0, 140.0)
+                            val innerCount = (roadPts.size - 2).coerceAtLeast(0)
+                            for (k in 1 until roadPts.size - 1) {
+                                val frac = k.toDouble() / (innerCount + 1).coerceAtLeast(1)
+                                val interpAlt = altA + (altB - altA) * frac
+                                val rp = roadPts[k]
+                                newPts.put(JSONArray().put(rp.latitude).put(rp.longitude).put(tunnelSpd).put(interpAlt))
+                            }
+                            totalAddedKm += (osrmDistKm - straightKm).coerceAtLeast(0.0)
+                            reconstructedGaps++
+                        }
+                    }
+                }
+                newPts.put(curr)
+            }
+
+            if (reconstructedGaps > 0) {
+                val oldDist = tripObj.optDouble("distanceKm", 0.0)
+                val newDist = oldDist + totalAddedKm
+                val durSec = tripObj.optLong("durationSec", 0L)
+                tripObj.put("points", newPts)
+                tripObj.put("distanceKm", newDist)
+                if (durSec > 5L) {
+                    tripObj.put("avgSpeedKmh", newDist / (durSec / 3600.0))
+                }
+                allTrips.put(targetIdx, tripObj)
+                act.saveTripsArray(allTrips)
+
+                act.runOnUiThread {
+                    act.renderRecentHistory()
+                    if (act.currentSection == 1) act.renderGarageSection()
+                    Toast.makeText(
+                        act,
+                        act.tr(
+                            "🚇 Túnel reconstruido (+${String.format(Locale.US, "%.2f", totalAddedKm)} km)",
+                            "🚇 Tunnel reconstructed (+${String.format(Locale.US, "%.2f", totalAddedKm)} km)"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        } catch (_: Exception) {}
+    }.start()
 }
 
 

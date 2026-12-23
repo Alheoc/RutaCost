@@ -92,6 +92,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         val routePoints = mutableListOf<GeoPoint>()
         val routeSpeeds = mutableListOf<Double>()
         val routeAltitudes = mutableListOf<Double>()
+        val routeTimestamps = mutableListOf<Long>()
+        val routeBearings = mutableListOf<Float>()
 
         // Prestaciones y Fuerzas G máximas de la ruta activa
         var maxLatG = 0.0
@@ -121,6 +123,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             routePoints.clear()
             routeSpeeds.clear()
             routeAltitudes.clear()
+            routeTimestamps.clear()
+            routeBearings.clear()
 
             maxLatG = 0.0
             maxBrakeG = 0.0
@@ -361,6 +365,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
                     routePoints.add(pt)
                     routeSpeeds.add(currentSpeedKmh)
                     routeAltitudes.add(currentAltitudeM)
+                    routeTimestamps.add(nowMs)
+                    routeBearings.add(if (loc.hasBearing()) loc.bearing else -1f)
                     if (maxSpeedPoint == null) maxSpeedPoint = pt
                     lastLocation = loc
                 }
@@ -368,6 +374,8 @@ class TrackService : Service(), LocationListener, SensorEventListener {
                 routePoints.add(pt)
                 routeSpeeds.add(currentSpeedKmh)
                 routeAltitudes.add(currentAltitudeM)
+                routeTimestamps.add(nowMs)
+                routeBearings.add(if (loc.hasBearing()) loc.bearing else -1f)
                 if (maxSpeedPoint == null) maxSpeedPoint = pt
                 lastLocation = loc
             }
